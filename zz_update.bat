@@ -6,20 +6,20 @@ REM they are not in the zip), rebuilds images, restarts the stack.
 REM The running stack is NOT stopped until the new code is fully
 REM downloaded and verified - any earlier failure leaves the old
 REM stack running untouched.
-REM Change UPDATE_URL below when handing the project over.
 
+:: Where to downlaod from
 set UPDATE_URL=https://github.com/BanglaWarlock/RiverGuard/archive/refs/heads/main.zip
 
 cd /d "%~dp0"
 
-echo [update] checking connection...
+:: Checks for internet connection
 curl -s -o nul --max-time 10 -I "%UPDATE_URL%" || (
     echo [update] no internet connection - stack left running, nothing changed.
     pause
     exit /b 1
 )
 
-echo [update] downloading latest...
+:: Downlaods the zip
 curl -L -o update.zip "%UPDATE_URL%" || (
     echo [update] download failed - stack left running, nothing changed.
     del update.zip 2>nul
@@ -27,7 +27,7 @@ curl -L -o update.zip "%UPDATE_URL%" || (
     exit /b 1
 )
 
-echo [update] extracting... (verifies the download is intact)
+:: extract the files
 tar -xf update.zip || (
     echo [update] extraction failed - download was corrupt or interrupted.
     echo [update] stack left running, nothing changed.
@@ -37,16 +37,13 @@ tar -xf update.zip || (
     exit /b 1
 )
 
-echo [update] installing new files... (local configs and data are kept)
+:: Move files to folder
 robocopy "RiverGuard-main" . /E /MOVE /NFL /NDL /NJH /NJS
 
 del update.zip
 rmdir "RiverGuard-main" 2>nul
 
-echo [update] stopping the stack and rebuilding...
-call z_stop_compose.bat
-
-echo [update] restarting the stack with new code...
+:: Start compose natively stops stack it so call it directly
 call z_start_compose.bat
 
-echo [update] done. Website: http://localhost:8000
+exit /b 0

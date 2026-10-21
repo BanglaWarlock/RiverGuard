@@ -182,7 +182,7 @@ def send(subject, body, csvs=None):
     msg["Subject"] = subject
     msg["From"] = EMAIL_FROM
     msg["To"] = ", ".join(RECIPIENTS)
-        msg.attach(MIMEText(body, "plain"))
+    msg.attach(MIMEText(body, "plain"))
 
     # attachments: small days = plain CSVs; big days (dense route
     # reports) = ONE zip - double-click to open, no tools needed

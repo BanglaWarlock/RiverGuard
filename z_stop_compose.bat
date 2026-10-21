@@ -1,18 +1,21 @@
 @echo off
-REM RiverGuard - stop the stack. Stops compose-managed services, then
-REM any standalone-run service containers (bat-launched parser/api/
-REM infra are not compose-managed and would otherwise keep running).
-
+:: RiverGuard stop the stack.
 cd /d "%~dp0"
-docker compose stop
 
-REM standalone stragglers (docker stop is a no-op on stopped containers)
-docker stop ^
-    riverguard-parser ^
+
+:: Shut down the stack and remove the network
+:: Natively remove all compose managed containers
+docker compose down --remove-orphans
+
+:: Individual cleaning in case of individual contianer creation
+docker rm -f ^
     riverguard-api ^
+    riverguard-parser ^
     riverguard-redis ^
     riverguard-eclipse ^
-    riverguard-mongo ^
-    >nul 2>&1
+    riverguard-mongo >nul 2>&1
 
-echo [stack] stopped.
+:: Remove the network
+docker network rm riverguard-docker-network >nul 2>&1
+
+exit /b 0

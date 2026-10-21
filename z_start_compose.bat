@@ -1,19 +1,28 @@
 @echo off
-REM RiverGuard - bring up the full compose stack.
-REM Sweeps standalone-run containers first (port conflicts), then
-REM builds/starts everything. First run builds images; later runs fast.
+:: RiverGuard starts the compose stack.
+:: Cleans up all containers then start the stack.
+:: Only pauses when there is error.
 
+:: Work in this directory
 cd /d "%~dp0"
 
-REM standalone stragglers (docker stop is a no-op on stopped containers)
-docker stop ^
-    riverguard-parser ^
-    riverguard-api ^
-    riverguard-redis ^
-    riverguard-eclipse ^
-    riverguard-mongo ^
-    >nul 2>&1
+:: Call the stop script
+call "%~dp0z_stop_compose.bat"
 
-docker compose up -d
+if errorlevel 1 (
+    pause
+    exit /b 1
+)
 
-echo [stack] running. Website: http://localhost:8000
+:: Start the compose
+:: Rebuilds parser and api every run.
+docker compose build parser api
+docker compose up --build -d
+
+:: if there is an error, pause and exit with error code
+if errorlevel 1 (
+    pause
+    exit /b 1
+)
+
+exit /b 0
