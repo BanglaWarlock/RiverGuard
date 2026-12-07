@@ -6,7 +6,7 @@ root_dir = "."
 # Folders and file extensions/names to exclude
 exclude_dirs = {"__pycache__", "web", "stress"}
 exclude_files = {"style.css"}  # Add files you want to skip reading/showing
-excluded_extensions = {}  # Extensions to not read content from
+excluded_extensions = {".json", ".html"}  # Extensions to not read content from
 
 for current_root, dirs, files in os.walk(root_dir):
   # Modify dirs in-place to skip excluded directories

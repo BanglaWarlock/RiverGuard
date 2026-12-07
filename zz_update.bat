@@ -19,7 +19,7 @@ curl -s -o nul --max-time 10 -I "%UPDATE_URL%" || (
     exit /b 1
 )
 
-:: Downlaods the zip
+:: Downloads the zip
 curl -L -o update.zip "%UPDATE_URL%" || (
     echo [update] download failed - stack left running, nothing changed.
     del update.zip 2>nul

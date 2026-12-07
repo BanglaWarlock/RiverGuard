@@ -1,0 +1,4 @@
+__pycache__/
+*.pyc
+data/
+0file_dump.py
