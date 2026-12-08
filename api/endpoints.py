@@ -6,16 +6,19 @@ Every REST endpoint (read-only).
 Adding an endpoint = one function here. main.py includes this router
 BEFORE the static website mount, so these paths always win over files.
 
-Plain 'def' (not 'async def'): these endpoints use the synchronous
-pymongo driver, which blocks; FastAPI runs plain 'def' endpoints in
-worker threads so blocking never freezes the event loop.
+Plain 'def' (not 'async def') for PyMongo routes: these endpoints use the
+synchronous pymongo driver, which blocks; FastAPI runs plain 'def' endpoints
+in worker threads so blocking never freezes the event loop.
 
 Interactive docs at /docs on the running API.
 """
 
-from fastapi import APIRouter, HTTPException
-import state
+import asyncio
 from datetime import datetime, timedelta
+from fastapi import APIRouter, HTTPException
+
+import connections
+import state
 
 router = APIRouter()
 
@@ -28,6 +31,7 @@ def serialize(doc):
     result["id"] = str(result.pop("_id", ""))
     return result
 
+
 def clamp_limit(limit, default=50, maximum=1000):
     """Keep list endpoints from being asked for a million rows."""
     if limit is None:
@@ -36,21 +40,16 @@ def clamp_limit(limit, default=50, maximum=1000):
 
 
 @router.get("/health")
-def health():
-    """Uptime check: service up, dependencies reachable. Never raises -
-    a problem is reported, not hidden."""
+async def health():
+    """Uptime check: service up, dependencies reachable. Self-heals Redis if it recovered."""
     db_ok = False
-    try:
-        state.state["db"].command("ping")
-        db_ok = True
-    except Exception:
-        pass
-    return {
-        "status": "ok" if db_ok else "degraded",
-        "mongo": db_ok,
-        "redis": state.state["redis"] is not None,
-    }
-
+    db = state.state.get("db")
+    if db is not None:
+        try:
+            await asyncio.to_thread(db.command, "ping")
+            db_ok = True
+        except Exception:
+            pass
 
 @router.get("/stats")
 def get_stats():
@@ -137,7 +136,7 @@ def get_mesh_routes(node_id: str | None = None, since: str | None = None,
     return [serialize(doc) for doc in docs]
 
 
-# ---------------------------------------------------------------- blacklists
+# blacklists
 
 @router.get("/mesh/blacklists/current")
 def get_current_blacklist():

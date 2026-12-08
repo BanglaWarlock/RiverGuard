@@ -9,11 +9,10 @@ How REST and SSE work together:
   SSE, pushed continuously, dynamically sends update.
 
 The stream forwards everything the parser publishes to Redis:
-  1. Every browser that opens /stream gets its OWN Redis subscription
+1. Every browser that opens /stream gets its OWN Redis subscription
      (PSUBSCRIBE riverguard:*).
-  2. Each Redis message becomes one SSE event.
-  
-  linked at http://localhost:8000/stream, replace port with your API host/port if different.
+2. Each Redis message becomes one SSE event.
+3. If Redis was down and recovers, /stream reconnects automatically.
 """
 
 import json
@@ -21,24 +20,27 @@ import time
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
+from redis.exceptions import RedisError
 
 import config
-import state
+import connections
 import logger
 
 router = APIRouter()
 
+
 @router.get("/stream")
 async def stream(request: Request):
     """Live feed of everything the parser publishes to Redis."""
-    if state.state["redis"] is None:
+    redis_client = await connections.ensure_redis()
+    if redis_client is None:
         raise HTTPException(
             status_code=503,
             detail="Redis not connected - live stream unavailable",
         )
 
     return StreamingResponse(
-        event_generator(request),
+        event_generator(request, redis_client),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",    # never cache a live stream
@@ -46,29 +48,40 @@ async def stream(request: Request):
         },
     )
 
-async def event_generator(request):
+
+async def event_generator(request, redis_client):
     """
     Yields SSE events forever. One generator runs per connected browser.
 
-    When the browser disconnects, Starlette cancels this generator, which
-    lands in the finally-block below - so the Redis subscription is always
-    cleaned up and connections never leak.
+    When the browser disconnects (or Redis drops), the finally-block closes
+    the pubsub subscription cleanly so connections never leak.
     """
-    pubsub = state.state["redis"].pubsub()
-    await pubsub.psubscribe("riverguard:*")
+    pubsub = redis_client.pubsub()
+    try:
+        await pubsub.psubscribe("riverguard:*")
+    except (RedisError, OSError) as e:
+        logger.log_error("stream", f"Redis subscribe failed: {e}")
+        await connections.invalidate_redis(redis_client)
+        try:
+            await pubsub.aclose()
+        except Exception:
+            pass
+        return
 
     last_keepalive = time.monotonic()
 
     try:
         while True:
-            # Wait up to 1 second for the next Redis message
-            # (returns None if nothing arrived in that second).
-            message = await pubsub.get_message(
-                ignore_subscribe_messages=True, timeout=1.0
-            )
+            try:
+                message = await pubsub.get_message(
+                    ignore_subscribe_messages=True, timeout=1.0
+                )
+            except (RedisError, OSError) as e:
+                logger.log_error("stream", f"Redis connection lost mid-stream: {e}")
+                await connections.invalidate_redis(redis_client)
+                return
 
             if message is not None and message["type"] == "pmessage":
-                # Redis delivers channel name and payload as bytes
                 raw = message["data"]
                 if isinstance(raw, bytes):
                     raw = raw.decode("utf-8", errors="replace")
@@ -76,29 +89,25 @@ async def event_generator(request):
                 try:
                     envelope = json.loads(raw)
                 except json.JSONDecodeError:
-                    continue   # not valid JSON - not ours, skip silently
+                    continue
 
-                # Tag which channel this came from:
-                # "riverguard:water" -> "water". The website switches on it.
                 channel = message["channel"]
                 if isinstance(channel, bytes):
                     channel = channel.decode()
                 envelope["channel"] = channel.split(":", 1)[-1]
 
-                # An SSE event: a "data:" line plus a blank line.
                 yield f"data: {json.dumps(envelope)}\n\n"
                 last_keepalive = time.monotonic()
 
             elif time.monotonic() - last_keepalive >= config.KEEPALIVE_SECONDS:
-                # Nothing happened for a while: send an SSE comment line.
-                # Browsers ignore it, but it keeps proxies from cutting the
-                # connection for being idle.
                 yield ": keepalive\n\n"
                 last_keepalive = time.monotonic()
-                
+
             if await request.is_disconnected():
-                logger.log_error("stream", "client disconnected - closing")
                 return
 
     finally:
-        await pubsub.aclose()
+        try:
+            await pubsub.aclose()
+        except Exception:
+            pass

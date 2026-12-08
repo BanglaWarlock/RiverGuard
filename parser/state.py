@@ -2,19 +2,18 @@
 Written by Aqib-Al-Mohiuddin
 Written as part of a Research Assistant project at Swinburne University of Technology, Sarawak.
 
-Shared runtime state to share data to other files.
-
-main.py sets up the connections and fills in the state dictionary.
-Other files can read from the state dictionary to access the database, MQTT, and Redis connections.
+Shared runtime state across parser modules.
 """
 
 import threading
 
-# Set by main() when Ctrl+C / SIGTERM arrives; the wait loop in main watches it
+# Set by main() when Ctrl+C / SIGTERM arrives
 stop_event = threading.Event()
 
 state = {
-    "db": None,               # the database handle (database_helper reads this)
-    "database_client": None,   # the MongoClient (cleanup closes this)
-    "redis": None,            # None = Redis down, parser continues
+    "db": None,               # active PyMongo database handle
+    "database_client": None,  # active MongoClient
+    "redis": None,            # active Redis client (lazy-reconnected if down)
+    "indexes_dirty": False,   # set True after DB errors so indexes auto-recreate
+    "worker_pool": None,      # PartitionedWorkerPool instance
 }

@@ -5,9 +5,13 @@ Written as part of a Research Assistant project at Swinburne University of Techn
 Shared runtime state - variables that are shared between files.
 
   "db":     pymongo database handle (REST endpoints)
-  "redis":  async redis client (SSE endpoint only; None = /stream 503s)
+  "redis":  async redis client (SSE endpoint; auto-reconnected if down)
   "mongo":  the MongoClient (kept so cleanup can close it)
 """
+
+import threading
+
+stop_event = threading.Event()
 
 state = {
     "db": None,

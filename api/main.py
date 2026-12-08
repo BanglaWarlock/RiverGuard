@@ -3,16 +3,20 @@ Written by Aqib-Al-Mohiuddin
 Written as part of a Research Assistant project at Swinburne University of Technology, Sarawak.
 
 Start the program by running this file.
-Creates the FastAPI app, connects to MongoDB (required) and Redis
-(optional), serves the REST endpoints, the SSE stream, and the website.
+Creates the FastAPI app, connects to MongoDB (with startup retry backoff)
+and Redis (optional, auto-reconnecting), serves the REST endpoints,
+the SSE stream, and the website.
 """
 
+import asyncio
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pymongo.errors import PyMongoError
 import uvicorn
 
 import config
@@ -20,36 +24,52 @@ import connections
 import logger
 import endpoints
 import sse
+import state
+
 
 @asynccontextmanager
 async def lifespan(app):
     """Startup runs before any request; yield runs the service;
     shutdown closes connections cleanly."""
-    # MongoDB is required - setup raises if it can't connect.
-    # MongoDB is required - setup raises if it can't connect.
+    state.stop_event.clear()
     try:
-        connections.setup_database()
+        connected = await asyncio.to_thread(connections.setup_database)
+        if not connected:
+            raise RuntimeError("Startup aborted before MongoDB became reachable")
     except Exception as e:
         logger.log_error("lifespan", e)
         raise
-    # Redis is optional - /stream returns 503 without it.
+
     await connections.setup_redis()
 
-    yield
+    try:
+        yield
+    finally:
+        state.stop_event.set()
+        await connections.cleanup_redis()
+        connections.cleanup_database()
 
-    await connections.cleanup_redis()
-    connections.cleanup_database()
 
 app = FastAPI(title="RiverGuard API", lifespan=lifespan)
 
 # CORS: the website may be served from a different origin.
-# Wide open for development - restrict via CORS_ORIGINS before production.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=config.CORS_ORIGINS,
     allow_methods=["GET"],   # this service is read-only
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(PyMongoError)
+def handle_pymongo_error(request: Request, exc: PyMongoError):
+    """Return a clean 503 instead of a 500 traceback during transient DB outages."""
+    logger.log_error("mongodb", exc)
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Database temporarily unavailable"},
+    )
+
 
 # Routers FIRST (order matters): endpoints must be registered before the
 # static website mount below, or "/" would swallow them.
