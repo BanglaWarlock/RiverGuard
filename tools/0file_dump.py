@@ -4,7 +4,7 @@ import os
 root_dir = "."
 
 # Folders and file extensions/names to exclude
-exclude_dirs = {"__pycache__", "web", "stress"}
+exclude_dirs = {"__pycache__", "web", "stress", "core", "linux"}
 exclude_files = {"style.css"}  # Add files you want to skip reading/showing
 excluded_extensions = {".json", ".html"}  # Extensions to not read content from
 
