@@ -1,10 +1,14 @@
-// The network canvas: SVG, pan by dragging background, zoom by wheel,
-// nodes draggable (positions persisted to localStorage), edges from
-// route reports. Node color = status, edge color = link quality.
+// Network Topology Canvas:
+// - Island boundary hulls
+// - Half-colored directional links with constant 4px midpoint gap
+// - Crash-proof multi-hop packet animation (clamped clock + initialized coordinates)
 
-let svg, gWorld, gEdges, gNodes;      // svg structure
-let view = { x: 0, y: 0, k: 1 };      // pan/zoom transform
+let svg, gWorld, gIslands, gEdges, gNodes, gPackets;
+let view = { x: 0, y: 0, k: 1 };
 let tipEl = null;
+let highlightedGraphNode = null;
+let hullFillEnabled = false;
+let packetAnimFrame = null;
 
 const POS_KEY = "rg_graph_positions";
 
@@ -12,10 +16,18 @@ function graphInit() {
     const host = document.getElementById("graph-canvas");
     svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     host.appendChild(svg);
-    gEdges = group("edges"); gNodes = group("nodes");
-    gWorld = group("world");
+
+    gWorld = svgEl("g", { class: "world" });
+    gIslands = svgEl("g", { class: "islands" });
+    gEdges = svgEl("g", { class: "edges" });
+    gNodes = svgEl("g", { class: "nodes" });
+    gPackets = svgEl("g", { class: "packets" });
+
     svg.appendChild(gWorld);
-    gWorld.appendChild(gEdges); gWorld.appendChild(gNodes);
+    gWorld.appendChild(gIslands);
+    gWorld.appendChild(gEdges);
+    gWorld.appendChild(gNodes);
+    gWorld.appendChild(gPackets);
 
     tipEl = document.createElement("div");
     tipEl.className = "graph-tip";
@@ -24,46 +36,107 @@ function graphInit() {
 
     renderLegend();
 
-    // pan: drag on empty canvas
     let panning = null;
-    host.addEventListener("mousedown", e => {
-        e.preventDefault();
-        if (e.target === svg || e.target === gWorld) {
-            panning = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
+    host.addEventListener("mousedown", ev => {
+        if (ev.target === svg || ev.target === gWorld || ev.target.classList.contains("island-hull")) {
+            ev.preventDefault();
+            panning = { x: ev.clientX, y: ev.clientY, vx: view.x, vy: view.y };
             host.classList.add("dragging");
+            if (highlightedGraphNode || activeTrace) {
+                highlightedGraphNode = null;
+                setActiveTrace(null, null);
+                updateClearTraceBtn();
+                graphRender();
+                renderSideCard();
+                if (typeof mapRender === "function") mapRender(false);
+            }
         }
     });
-    window.addEventListener("mousemove", e => {
+    window.addEventListener("mousemove", ev => {
         if (panning) {
-            view.x = panning.vx + (e.clientX - panning.x);
-            view.y = panning.vy + (e.clientY - panning.y);
+            view.x = panning.vx + (ev.clientX - panning.x);
+            view.y = panning.vy + (ev.clientY - panning.y);
             applyView();
         }
     });
-    window.addEventListener("mouseup", () => { panning = null; host.classList.remove("dragging"); });
+    window.addEventListener("mouseup", () => {
+        panning = null;
+        host.classList.remove("dragging");
+    });
 
-    // zoom: wheel
-    host.addEventListener("wheel", e => {
-        e.preventDefault();
-        const f = e.deltaY < 0 ? 1.15 : 1 / 1.15;
-        view.k = Math.min(4, Math.max(0.2, view.k * f));
+    host.addEventListener("wheel", ev => {
+        ev.preventDefault();
+        const rect = host.getBoundingClientRect();
+        const mx = ev.clientX - rect.left;
+        const my = ev.clientY - rect.top;
+        const factor = ev.deltaY < 0 ? 1.15 : 1 / 1.15;
+        const nextK = Math.min(4, Math.max(0.2, view.k * factor));
+        view.x = mx - (mx - view.x) * (nextK / view.k);
+        view.y = my - (my - view.y) * (nextK / view.k);
+        view.k = nextK;
         applyView();
     }, { passive: false });
+
+    document.getElementById("btn-group-islands").onclick = () => {
+        autoClusterByIslands();
+        graphRender();
+        snapGraphToIsland(selectedIslandId);
+    };
+    document.getElementById("btn-toggle-hull-fill").onclick = function () {
+        hullFillEnabled = !hullFillEnabled;
+        this.textContent = hullFillEnabled ? "Hull Fill: ON" : "Hull Fill: OFF";
+        this.classList.toggle("active", hullFillEnabled);
+        gIslands.querySelectorAll(".island-hull").forEach(r =>
+            r.classList.toggle("filled", hullFillEnabled));
+    };
+    document.getElementById("btn-reset-graph").onclick = () => {
+        localStorage.removeItem(POS_KEY);
+        highlightedGraphNode = null;
+        setActiveTrace(null, null);
+        updateClearTraceBtn();
+        graphRender();
+        snapGraphToIsland("all");
+    };
+    document.getElementById("btn-fit-graph").onclick = () => {
+        selectedIslandId = "all";
+        syncIslandSelects();
+        snapGraphToIsland("all");
+    };
+    document.getElementById("btn-clear-trace").onclick = () => {
+        setActiveTrace(null, null);
+        updateClearTraceBtn();
+        graphRender();
+        renderSideCard();
+        if (typeof mapRender === "function") mapRender(false);
+    };
 }
 
-function group(cls) {
-    const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
-    g.setAttribute("class", cls);
-    return g;
+function updateClearTraceBtn() {
+    const btn = document.getElementById("btn-clear-trace");
+    if (!btn) return;
+    if (activeTrace && activeTrace.path.length >= 2) {
+        btn.textContent = `Clear Trace (${activeTrace.src} → ${activeTrace.dest})`;
+        btn.classList.remove("hidden");
+    } else {
+        btn.classList.add("hidden");
+    }
 }
 
-// node visual status from its data (colors explained in the legend)
+function svgEl(tag, attrs = {}) {
+    const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    Object.entries(attrs).forEach(([k, v]) => {
+        if (v != null) el.setAttribute(k, v);
+    });
+    return el;
+}
+
 function nodeStatus(id) {
     const n = meshNodes[id];
-    if (!n?.last_seen) return "unknown";
-    const ageMin = (Date.now() - new Date(n.last_seen)) / 60000;
-    if (ageMin > 15) return "stale";        // matches /stats' window
-    if (n.sf >= 11) return "struggling";     // high SF = weak link
+    const ts = parseTs(n?.last_seen);
+    if (!ts) return "unknown";
+    const ageMin = (Date.now() - ts.getTime()) / 60000;
+    if (ageMin > 15) return "stale";
+    if ((n.sf ?? 0) >= 11) return "struggling";
     return "healthy";
 }
 
@@ -72,7 +145,7 @@ function statusStroke(status) {
         healthy: "var(--primary)",
         struggling: "var(--level1)",
         stale: "var(--muted)",
-        unknown: "var(--link-none)"
+        unknown: "var(--link-none)",
     }[status] || "var(--primary)";
 }
 
@@ -81,193 +154,453 @@ function renderLegend() {
     const legend = document.createElement("div");
     legend.id = "graph-legend";
     legend.innerHTML =
-        `<div class="lg-title">nodes</div>` +
+        `<div class="lg-title">Nodes (Ring = Radio · Dot = Flood)</div>` +
         `<div><span class="lg-swatch" style="background:var(--primary)"></span>healthy</div>` +
         `<div><span class="lg-swatch" style="background:var(--level1)"></span>high SF (weak)</div>` +
-        `<div><span class="lg-swatch" style="background:var(--muted)"></span>quiet &gt;15 min</div>` +
-        `<div class="lg-title">links</div>` +
-        `<div><span class="lg-line" style="background:var(--link-good)"></span>strong</div>` +
-        `<div><span class="lg-line" style="background:var(--link-mid)"></span>fair</div>` +
-        `<div><span class="lg-line" style="background:var(--link-bad)"></span>weak</div>` +
-        `<div><span class="lg-line lg-dashed"></span>blacklisted</div>`;
+        `<div><span class="lg-swatch" style="background:var(--muted)"></span>quiet >15 min</div>` +
+        `<div class="lg-title">Half-Split Links (Signal at Each End)</div>` +
+        `<div><span class="lg-line" style="background:var(--link-good)"></span>strong (> ${LINK_GOOD} dBm)</div>` +
+        `<div><span class="lg-line" style="background:var(--link-mid)"></span>fair (${LINK_MID}..${LINK_GOOD} dBm)</div>` +
+        `<div><span class="lg-line" style="background:var(--link-bad)"></span>weak (< ${LINK_MID} dBm)</div>` +
+        `<div><span class="lg-line" style="background:var(--link-none)"></span>one-way / unheard</div>` +
+        `<div><span class="lg-line lg-dashed"></span>blacklisted (✕)</div>`;
     host.appendChild(legend);
 }
 
-// --- node positions: saved layout, else auto circle ---
-function loadPositions() {
+function loadGraphPositions() {
     try { return JSON.parse(localStorage.getItem(POS_KEY) || "{}"); }
     catch { return {}; }
 }
-function savePositions(p) { localStorage.setItem(POS_KEY, JSON.stringify(p)); }
 
-function nodePosition(id, positions, count, i) {
-    if (positions[id]) return positions[id];
-    const r = 180 + count * 6;
-    const a = (i / Math.max(count, 1)) * Math.PI * 2 - Math.PI / 2;
-    return { x: 400 + r * Math.cos(a), y: 320 + r * Math.sin(a) };
+function saveGraphPositions(p) {
+    localStorage.setItem(POS_KEY, JSON.stringify(p));
 }
 
-// --- main render: nodes + edges from route reports ---
-function graphRender() {
-    const ids = Object.keys(meshNodes);
-    const positions = loadPositions();
+function computeIslandClusterPositions() {
+    const groups = islands();
+    const out = {};
+    const cols = Math.max(1, Math.ceil(Math.sqrt(groups.length)));
+    const spacingX = 430;
+    const spacingY = 360;
 
-    gNodes.innerHTML = ""; gEdges.innerHTML = "";
-    const positionsOut = { ...positions };
+    groups.forEach((isl, gIdx) => {
+        const col = gIdx % cols;
+        const row = Math.floor(gIdx / cols);
+        const cx = 280 + col * spacingX;
+        const cy = 240 + row * spacingY;
+        const count = isl.members.length;
+        const radius = count <= 1 ? 0 : 85 + count * 14;
 
-    // edges: from each node's newest route report (route "n" = next hop)
-    const edges = {};
-    ids.forEach(id => {
-        const routes = routesByNode[id]?.r || [];
-        routes.forEach(rt => {
-            if (rt.n && rt.n !== id) {
-                const key = [id, rt.n].sort().join("~");
-                if (!edges[key]) edges[key] = {
-                    from: id, to: rt.n,
-                    ri: rt.ri, sn: rt.sn, h: rt.h, c: rt.c
-                };
-            }
+        isl.members.forEach((id, mIdx) => {
+            const angle = (mIdx / Math.max(count, 1)) * Math.PI * 2 - Math.PI / 2;
+            out[id] = {
+                x: Math.round(cx + radius * Math.cos(angle)),
+                y: Math.round(cy + radius * Math.sin(angle)),
+            };
         });
     });
+    return out;
+}
 
-    // draw edges
-    Object.values(edges).forEach(e => {
-        const a = positionOf(e.from, ids, positions), b = positionOf(e.to, ids, positions);
-        if (!a || !b) return;
-        const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
-        line.setAttribute("x1", a.x); line.setAttribute("y1", a.y);
-        line.setAttribute("x2", b.x); line.setAttribute("y2", b.y);
-        line.setAttribute("class", "edge");
-        line.setAttribute("stroke", linkColor(e.ri));
-        line.setAttribute("stroke-dasharray", isBlacklisted(e.from, e.to) ? "6 6" : null);
-        line.dataset.from = e.from; line.dataset.to = e.to;
-        line.addEventListener("mousemove", ev => showEdgeTip(ev, e));
-        line.addEventListener("mouseleave", hideTip);
-        gEdges.appendChild(line);
+function autoClusterByIslands() {
+    const clustered = computeIslandClusterPositions();
+    saveGraphPositions(clustered);
+    return clustered;
+}
+
+function getResolvedGraphPositions() {
+    const saved = loadGraphPositions();
+    const defaults = computeIslandClusterPositions();
+    const resolved = {};
+    Object.keys(meshNodes).forEach(id => {
+        resolved[id] = saved[id] ? { ...saved[id] } : (defaults[id] || { x: 280, y: 240 });
+    });
+    return resolved;
+}
+
+function graphUpdateFloodVisuals() {
+    if (!gNodes) return;
+    gNodes.querySelectorAll("g.node").forEach(g => {
+        const id = g.dataset.id;
+        const dot = g.querySelector(".node-flood-dot");
+        if (!id || !dot) return;
+        const f = getFloodEntry(id);
+        dot.setAttribute("fill", floodClassMm(f.waterLevelMm).color);
+    });
+}
+
+function stopGraphPacketAnimation() {
+    if (packetAnimFrame) {
+        cancelAnimationFrame(packetAnimFrame);
+        packetAnimFrame = null;
+    }
+    if (gPackets) gPackets.innerHTML = "";
+}
+
+function startGraphPacketAnimation() {
+    stopGraphPacketAnimation();
+    if (!gPackets || !activeTrace || activeTrace.path.length < 2) return;
+
+    const initPos = getResolvedGraphPositions();
+    const initPts = activeTrace.path.map(id => initPos[id]).filter(Boolean);
+    if (initPts.length < 2) return;
+
+    if (!traceAnimStartTs) traceAnimStartTs = performance.now();
+
+    // Initialize directly on the source node so it never renders at (0, 0)
+    const dot = svgEl("circle", {
+        cx: initPts[0].x.toFixed(1),
+        cy: initPts[0].y.toFixed(1),
+        r: 6,
+        class: "packet-dot",
+    });
+    gPackets.appendChild(dot);
+
+    const msPerHop = 750;
+
+    const tick = (now) => {
+        if (!activeTrace || activeTrace.path.length < 2) {
+            stopGraphPacketAnimation();
+            return;
+        }
+        const posMap = getResolvedGraphPositions();
+        const pts = activeTrace.path.map(id => posMap[id]).filter(Boolean);
+        if (pts.length < 2) {
+            stopGraphPacketAnimation();
+            return;
+        }
+
+        const segCount = pts.length - 1;
+        const totalCycle = segCount * msPerHop;
+        // Clamp elapsed >= 0 because rAF frame timestamp can precede click performance.now()
+        const elapsed = Math.max(0, now - traceAnimStartTs) % totalCycle;
+        const segIdx = Math.min(segCount - 1, Math.floor(elapsed / msPerHop));
+        const t = (elapsed - segIdx * msPerHop) / msPerHop;
+        const p0 = pts[segIdx];
+        const p1 = pts[segIdx + 1];
+
+        if (p0 && p1) {
+            dot.setAttribute("cx", (p0.x + (p1.x - p0.x) * t).toFixed(1));
+            dot.setAttribute("cy", (p0.y + (p1.y - p0.y) * t).toFixed(1));
+        }
+        packetAnimFrame = requestAnimationFrame(tick);
+    };
+    packetAnimFrame = requestAnimationFrame(tick);
+}
+
+function graphRender() {
+    if (!svg) return;
+    const ids = Object.keys(meshNodes).sort();
+    const posMap = getResolvedGraphPositions();
+
+    gIslands.innerHTML = "";
+    gEdges.innerHTML = "";
+    gNodes.innerHTML = "";
+    updateClearTraceBtn();
+
+    // 1. Island Hulls
+    islands().forEach(isl => {
+        const pts = isl.members.map(id => posMap[id]).filter(Boolean);
+        if (!pts.length) return;
+        const pad = 54;
+        const minX = Math.min(...pts.map(p => p.x)) - pad;
+        const maxX = Math.max(...pts.map(p => p.x)) + pad;
+        const minY = Math.min(...pts.map(p => p.y)) - pad;
+        const maxY = Math.max(...pts.map(p => p.y)) + pad;
+
+        const rect = svgEl("rect", {
+            x: minX,
+            y: minY,
+            width: Math.max(108, maxX - minX),
+            height: Math.max(108, maxY - minY),
+            rx: 26,
+            class: "island-hull" + (hullFillEnabled ? " filled" : ""),
+        });
+        const label = svgEl("text", {
+            x: minX + 14,
+            y: minY + 18,
+            class: "island-label",
+        });
+        label.textContent = isl.label.toUpperCase();
+        gIslands.appendChild(rect);
+        gIslands.appendChild(label);
     });
 
-    // draw nodes
-    ids.forEach((id, i) => {
-        const pos = nodePosition(id, positions, ids.length, i);
-        positionsOut[id] = pos;
-        const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
-        g.setAttribute("class", "node" + (selectedNode === id ? " selected" : ""));
-        g.dataset.id = id;
+    // 2. Half-Colored Bidirectional Links
+    const hasTrace = activeTrace && activeTrace.path.length >= 2;
+    const links = buildBidirectionalLinks(ids);
 
+    links.forEach(link => {
+        const a = posMap[link.a];
+        const b = posMap[link.b];
+        if (!a || !b) return;
+
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const gap = Math.min(4, len * 0.08);
+        const ux = dx / len;
+        const uy = dy / len;
+        const mx = (a.x + b.x) / 2;
+        const my = (a.y + b.y) / 2;
+
+        const onTracedPath = hasTrace && traceHasEdge(link.a, link.b);
+        const isHighlighted = hasTrace
+            ? onTracedPath
+            : (!highlightedGraphNode || highlightedGraphNode === link.a || highlightedGraphNode === link.b);
+
+        const dimCls = isHighlighted ? "" : " edge-dim";
+        const traceCls = onTracedPath ? " edge-trace" : "";
+
+        const halfA = svgEl("line", {
+            x1: a.x, y1: a.y,
+            x2: mx - ux * gap, y2: my - uy * gap,
+            stroke: linkColor(link.aListensB?.ri),
+            class: `edge-half${dimCls}${traceCls}${!hasTrace && highlightedGraphNode === link.a && link.aListensB ? " edge-active" : ""}`,
+            "data-a": link.a,
+            "data-b": link.b,
+            "data-half": "a",
+        });
+
+        const halfB = svgEl("line", {
+            x1: b.x, y1: b.y,
+            x2: mx + ux * gap, y2: my + uy * gap,
+            stroke: linkColor(link.bListensA?.ri),
+            class: `edge-half${dimCls}${traceCls}${!hasTrace && highlightedGraphNode === link.b && link.bListensA ? " edge-active" : ""}`,
+            "data-a": link.a,
+            "data-b": link.b,
+            "data-half": "b",
+        });
+
+        halfA.addEventListener("mousemove", ev => showLinkTip(ev, link, "a"));
+        halfA.addEventListener("mouseleave", hideTip);
+        halfB.addEventListener("mousemove", ev => showLinkTip(ev, link, "b"));
+        halfB.addEventListener("mouseleave", hideTip);
+
+        gEdges.appendChild(halfA);
+        gEdges.appendChild(halfB);
+
+        if (link.blacklisted) {
+            gEdges.appendChild(svgEl("line", {
+                x1: a.x, y1: a.y, x2: b.x, y2: b.y,
+                class: "edge-bl",
+                "data-a": link.a,
+                "data-b": link.b,
+            }));
+            const badgeG = svgEl("g", {
+                class: "bl-badge",
+                "data-a": link.a,
+                "data-b": link.b,
+                transform: `translate(${mx.toFixed(1)}, ${my.toFixed(1)})`,
+            });
+            badgeG.appendChild(svgEl("circle", { r: 8, class: "bl-badge-bg" }));
+            const xTxt = svgEl("text", { x: 0, y: 3, "text-anchor": "middle", class: "bl-badge-txt" });
+            xTxt.textContent = "✕";
+            badgeG.appendChild(xTxt);
+            gEdges.appendChild(badgeG);
+        }
+    });
+
+    // 3. Nodes
+    ids.forEach(id => {
+        const pos = posMap[id];
+        if (!pos) return;
         const status = nodeStatus(id);
-        const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-        circle.setAttribute("cx", pos.x); circle.setAttribute("cy", pos.y); circle.setAttribute("r", 22);
-        circle.setAttribute("fill", "var(--panel)");
-        circle.setAttribute("stroke", statusStroke(status));
-        if (status === "stale") circle.setAttribute("fill-opacity", "0.45");
+        const flood = getFloodEntry(id);
+        const fCls = floodClassMm(flood.waterLevelMm);
 
-        const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
-        label.setAttribute("x", pos.x); label.setAttribute("y", pos.y + 4);
-        label.setAttribute("text-anchor", "middle");
+        const isTraceDest = hasTrace && activeTrace.dest === id;
+        const isTraceHop = hasTrace && !isTraceDest && activeTrace.src !== id && activeTrace.path.includes(id);
+
+        const g = svgEl("g", {
+            class: "node" +
+                (selectedNode === id ? " selected" : "") +
+                (isTraceDest ? " trace-dest" : "") +
+                (isTraceHop ? " trace-hop" : ""),
+            "data-id": id,
+        });
+
+        const outer = svgEl("circle", {
+            cx: pos.x, cy: pos.y, r: 23,
+            fill: "var(--panel)",
+            stroke: statusStroke(status),
+            class: "node-core",
+            "fill-opacity": status === "stale" ? "0.45" : "1",
+        });
+
+        const floodDot = svgEl("circle", {
+            cx: pos.x + 16, cy: pos.y - 16, r: 6,
+            fill: fCls.color,
+            stroke: "var(--panel)",
+            "stroke-width": 2,
+            class: "node-flood-dot",
+        });
+
+        const label = svgEl("text", {
+            x: pos.x, y: pos.y + 4,
+            "text-anchor": "middle",
+        });
         label.textContent = id.slice(-4);
-        g.appendChild(circle); g.appendChild(label);
+
+        g.appendChild(outer);
+        g.appendChild(floodDot);
+        g.appendChild(label);
 
         g.addEventListener("mousemove", ev => showNodeTip(ev, id));
         g.addEventListener("mouseleave", hideTip);
 
-        // drag: move node, persist
         let drag = null;
         g.addEventListener("mousedown", ev => {
-            e.preventDefault();
+            ev.preventDefault();
             ev.stopPropagation();
-            drag = { dx: ev.clientX, dy: ev.clientY, ox: pos.x, oy: pos.y };
+            drag = { dx: ev.clientX, dy: ev.clientY, ox: pos.x, oy: pos.y, moved: false };
+
             const move = e2 => {
-                if (Math.abs(e2.clientX - drag.dx) > 3 || Math.abs(e2.clientY - drag.dy) > 3)
+                if (Math.abs(e2.clientX - drag.dx) > 3 || Math.abs(e2.clientY - drag.dy) > 3) {
                     drag.moved = true;
+                }
                 if (!drag.moved) return;
-                const k = view.k;
-                pos.x = drag.ox + (e2.clientX - drag.dx) / k;
-                pos.y = drag.oy + (e2.clientY - drag.dy) / k;
-                circle.setAttribute("cx", pos.x); circle.setAttribute("cy", pos.y);
-                label.setAttribute("x", pos.x); label.setAttribute("y", pos.y + 4);
-                graphRenderEdgesOnly(ids, positions);
+                pos.x = drag.ox + (e2.clientX - drag.dx) / view.k;
+                pos.y = drag.oy + (e2.clientY - drag.dy) / view.k;
+                posMap[id] = pos;
+                outer.setAttribute("cx", pos.x);
+                outer.setAttribute("cy", pos.y);
+                floodDot.setAttribute("cx", pos.x + 16);
+                floodDot.setAttribute("cy", pos.y - 16);
+                label.setAttribute("x", pos.x);
+                label.setAttribute("y", pos.y + 4);
+                updateEdgesDuringDrag(posMap);
             };
+
             const up = () => {
                 window.removeEventListener("mousemove", move);
                 window.removeEventListener("mouseup", up);
                 if (drag.moved) {
-                    positionsOut[id] = pos;
-                    savePositions(positionsOut);
-                    graphRender();   // element replaced; click won't fire - fine, it was a drag
+                    saveGraphPositions(posMap);
+                    graphRender();
                 } else {
-                    // it was a click: select HERE. The browser's click event will
-                    // never arrive (graphRender below replaces this element), so
-                    // selection must not depend on the click listener.
                     selectedNode = id;
+                    highlightedGraphNode = id;
+                    setActiveTrace(null, null);
                     graphRender();
                     renderSideCard();
+                    if (typeof mapRender === "function") mapRender(false);
                 }
             };
+
             window.addEventListener("mousemove", move);
             window.addEventListener("mouseup", up);
         });
 
         gNodes.appendChild(g);
     });
+
+    startGraphPacketAnimation();
 }
 
-function positionOf(id, ids, positions) {
-    const i = ids.indexOf(id);
-    if (i < 0) return null;
-    return nodePosition(id, positions, ids.length, i);
+function updateEdgesDuringDrag(posMap) {
+    gEdges.querySelectorAll("line.edge-half").forEach(line => {
+        const a = posMap[line.dataset.a];
+        const b = posMap[line.dataset.b];
+        if (!a || !b) return;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const gap = Math.min(4, len * 0.08);
+        const ux = dx / len;
+        const uy = dy / len;
+        const mx = (a.x + b.x) / 2;
+        const my = (a.y + b.y) / 2;
+
+        if (line.dataset.half === "a") {
+            line.setAttribute("x1", a.x); line.setAttribute("y1", a.y);
+            line.setAttribute("x2", mx - ux * gap); line.setAttribute("y2", my - uy * gap);
+        } else {
+            line.setAttribute("x1", b.x); line.setAttribute("y1", b.y);
+            line.setAttribute("x2", mx + ux * gap); line.setAttribute("y2", my + uy * gap);
+        }
+    });
+    gEdges.querySelectorAll("line.edge-bl").forEach(line => {
+        const a = posMap[line.dataset.a];
+        const b = posMap[line.dataset.b];
+        if (!a || !b) return;
+        line.setAttribute("x1", a.x); line.setAttribute("y1", a.y);
+        line.setAttribute("x2", b.x); line.setAttribute("y2", b.y);
+    });
+    gEdges.querySelectorAll("g.bl-badge").forEach(badge => {
+        const a = posMap[badge.dataset.a];
+        const b = posMap[badge.dataset.b];
+        if (!a || !b) return;
+        badge.setAttribute("transform", `translate(${((a.x + b.x) / 2).toFixed(1)}, ${((a.y + b.y) / 2).toFixed(1)})`);
+    });
 }
 
-function isBlacklisted(a, b) {
-    if (!activeBlacklist?.edges) return false;
-    return activeBlacklist.edges.some(e =>
-        (e[0] === a && e[1] === b) || (e[0] === b && e[1] === a));
+function snapGraphToIsland(islandId) {
+    const host = document.getElementById("graph-canvas");
+    if (!host) return;
+    const posMap = getResolvedGraphPositions();
+    const targetIsl = islands().find(i => i.id === islandId);
+    const targetIds = targetIsl ? targetIsl.members : Object.keys(meshNodes);
+    const pts = targetIds.map(id => posMap[id]).filter(Boolean);
+    if (!pts.length) return;
+
+    const pad = 110;
+    const minX = Math.min(...pts.map(p => p.x)) - pad;
+    const maxX = Math.max(...pts.map(p => p.x)) + pad;
+    const minY = Math.min(...pts.map(p => p.y)) - pad;
+    const maxY = Math.max(...pts.map(p => p.y)) + pad;
+
+    const w = host.clientWidth || 800;
+    const h = host.clientHeight || 600;
+    const scaleX = w / Math.max(120, maxX - minX);
+    const scaleY = h / Math.max(120, maxY - minY);
+    view.k = Math.min(1.6, Math.max(0.3, Math.min(scaleX, scaleY)));
+
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    view.x = w / 2 - cx * view.k;
+    view.y = h / 2 - cy * view.k;
+    applyView();
 }
 
-// --- tooltips ---
 function showNodeTip(ev, id) {
     const n = meshNodes[id];
-    const rts = routesByNode[id]?.r || [];
-    const firstHop = rts.find(r => r.ri != null);
+    const ts = parseTs(n?.last_seen);
+    const isl = nodeIsland(id);
+    const flood = getFloodEntry(id);
+    const fCls = floodClassMm(flood.waterLevelMm);
     tipEl.innerHTML =
-        `<b>${id}</b><br>` +
-        `last seen: ${n?.last_seen ? new Date(n.last_seen).toLocaleTimeString() : "?"}<br>` +
-        `sf: ${latestTelemetry(id, "sf") ?? "?"} · up ${latestTelemetry(id, "uptime_minute") ?? "?"}m<br>` +
-        `first-hop RSSI: ${firstHop?.ri ?? "null"} dBm · SNR ${firstHop?.sn ?? "null"}`;
+        `<b>${id}</b> · <span style="color:var(--primary)">${isl ? isl.label : "Unassigned"}</span><br>` +
+        `Last seen: ${ts ? ts.toLocaleTimeString() : "?"} · SF ${n?.sf ?? "?"}<br>` +
+        `First-hop RSSI: ${n?.first_hop_rssi ?? "—"} dBm · SNR ${n?.first_hop_snr ?? "—"} dB<br>` +
+        `Water: <b>${flood.waterLevelMm} mm</b> (${fCls.label}) · Rain ${flood.rainfallMmph} mm/h`;
     showTip(ev);
 }
-function showEdgeTip(ev, e) {
+
+function showLinkTip(ev, link, hoveredSide) {
+    const fmt = (rt) => rt
+        ? `${rt.ri ?? "—"} dBm · SNR ${rt.sn ?? "—"} dB`
+        : `<span style="color:var(--muted)">no direct report</span>`;
     tipEl.innerHTML =
-        `<b>${e.from} → ${e.to}</b><br>` +
-        `RSSI: ${e.ri ?? "null"} dBm · SNR: ${e.sn ?? "null"}<br>` +
-        `hops: ${e.h ?? "?"} · cost: ${e.c ?? "?"}` +
-        (isBlacklisted(e.from, e.to) ? "<br><b>BLACKLISTED</b>" : "");
+        `<div style="${hoveredSide === "a" ? "font-weight:700" : ""}">` +
+        `${link.b} → ${link.a} (at ${link.a}): ${fmt(link.aListensB)}</div>` +
+        `<div style="${hoveredSide === "b" ? "font-weight:700" : ""}">` +
+        `${link.a} → ${link.b} (at ${link.b}): ${fmt(link.bListensA)}</div>` +
+        (link.blacklisted ? `<div style="color:var(--level3);font-weight:700;margin-top:2px">✕ BLACKLISTED BY LINK POLICY</div>` : "");
     showTip(ev);
 }
+
 function showTip(ev) {
     const host = document.getElementById("graph-canvas").getBoundingClientRect();
     tipEl.style.display = "block";
-    tipEl.style.left = (ev.clientX - host.left + 14) + "px";
-    tipEl.style.top = (ev.clientY - host.top + 10) + "px";
+    tipEl.style.left = Math.min(host.width - 280, ev.clientX - host.left + 14) + "px";
+    tipEl.style.top = Math.min(host.height - 95, ev.clientY - host.top + 10) + "px";
 }
-function hideTip() { tipEl.style.display = "none"; }
+
+function hideTip() {
+    if (tipEl) tipEl.style.display = "none";
+}
 
 function applyView() {
-    gWorld.setAttribute("transform",
-        `translate(${view.x},${view.y}) scale(${view.k})`);
-}
-
-// refresh edges during a node drag without a full redraw
-function graphRenderEdgesOnly(ids, positions) {
-    const circles = {};
-    gNodes.querySelectorAll("g.node").forEach(g => {
-        const c = g.querySelector("circle");
-        circles[g.dataset.id] = { x: +c.getAttribute("cx"), y: +c.getAttribute("cy") };
-    });
-    gEdges.querySelectorAll("line.edge").forEach(line => {
-        const a = circles[line.dataset.from], b = circles[line.dataset.to];
-        if (a && b) {
-            line.setAttribute("x1", a.x); line.setAttribute("y1", a.y);
-            line.setAttribute("x2", b.x); line.setAttribute("y2", b.y);
-        }
-    });
+    gWorld.setAttribute("transform", `translate(${view.x},${view.y}) scale(${view.k})`);
 }

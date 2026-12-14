@@ -51,6 +51,15 @@ async def health():
         except Exception:
             pass
 
+    redis_client = await connections.ensure_redis()
+    redis_ok = redis_client is not None
+
+    return {
+        "status": "ok" if (db_ok and redis_ok) else "degraded",
+        "db": db_ok,
+        "redis": redis_ok,
+    }
+
 @router.get("/stats")
 def get_stats():
     """System at a glance - all values computed live from collections."""

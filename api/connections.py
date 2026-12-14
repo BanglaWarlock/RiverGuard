@@ -62,7 +62,7 @@ def setup_database():
 
 def cleanup_database():
     client = state.state.get("mongo")
-    if client:
+    if client is not None:
         try:
             client.close()
         except Exception:

@@ -1,190 +1,440 @@
-// The Map tab: Leaflet map of positioned nodes. Markers colored by
-// flood class, draggable to adjust position (localStorage). Edges
-// drawn DIRECTIONALLY from route reports: A->B and B->A are separate
-// curved lines (each side's own view of the link), colored by RSSI.
-// Click a node/edge to highlight its routes, dim the rest, animate
-// flow direction - the scenario-preview pattern, now on real data.
+// Live Geographic & Campus Virtual GPS Map:
+// - Pixel-calibrated bidirectional half-links (constant 4px gap across drag & zoom)
+// - High-zIndex divIcon packet marker with clamped rAF clock (never buried or broken)
 
-var mapObj, mapNodeLayer, mapEdgeLayer;
-var mapEdges = [];        // [{a, b, rssi, snr, line}]
-var mapHighlighted = null; // {nodeId} or {a, b}
+var mapObj, mapTileLayer, mapNodeLayer, mapEdgeLayer, mapHaloLayer;
+var mapHalfLines = [];   // [{ a, b, polyA, polyB, blLine, blMarker, link }]
+var mapMarkers = {};     // id -> marker
+var mapHalos = {};       // id -> circle
+var mapPacketMarker = null;
+var mapPacketAnimFrame = null;
 
 function mapInit() {
-    mapObj = L.map("map");
-    mapObj.setView(MAP_CENTER, MAP_ZOOM);
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        maxZoom: 18,
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+    mapObj = L.map("map").setView(MAP_CENTER, MAP_ZOOM);
+    mapTileLayer = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
     }).addTo(mapObj);
 
+    mapHaloLayer = L.layerGroup().addTo(mapObj);
     mapEdgeLayer = L.layerGroup().addTo(mapObj);
     mapNodeLayer = L.layerGroup().addTo(mapObj);
 
-    // placement mode: one click drops the pending node here
+    mapObj.on("zoomend", updateMapLinksDuringDrag);
+
     mapObj.on("click", function (e) {
         if (!placementPending) return;
-        nodePositions[placementPending] = {
-            lat: e.latlng.lat, lng: e.latlng.lng
+        const placedId = placementPending;
+        nodePositions[placedId] = {
+            lat: Number(e.latlng.lat.toFixed(6)),
+            lng: Number(e.latlng.lng.toFixed(6)),
         };
         savePositions();
         placementPending = null;
-        nodePositionChanged(placementPending);   // refresh card + markers
+        updatePlacementBanner();
+        mapRender();
+        renderSideCard();
+        renderFloodList();
     });
 
-    mapRender();
+    document.getElementById("btn-cancel-place").onclick = () => {
+        placementPending = null;
+        updatePlacementBanner();
+    };
+
+    document.getElementById("btn-auto-place").onclick = () => {
+        autoPlaceMissingNodes();
+        mapRender();
+        renderSideCard();
+        renderFloodList();
+    };
+
+    document.getElementById("btn-toggle-drag").onclick = function () {
+        mapDragEnabled = !mapDragEnabled;
+        this.textContent = mapDragEnabled ? "Drag: ON" : "Drag: LOCKED";
+        this.classList.toggle("active", mapDragEnabled);
+        mapRender();
+    };
+
+    document.getElementById("btn-toggle-grid").onclick = function () {
+        mapGridMode = !mapGridMode;
+        this.classList.toggle("active", mapGridMode);
+        const mapEl = document.getElementById("map");
+        mapEl.classList.toggle("grid-mode", mapGridMode);
+        if (mapGridMode) {
+            mapObj.removeLayer(mapTileLayer);
+        } else {
+            mapTileLayer.addTo(mapObj);
+        }
+    };
+
+    document.getElementById("btn-export-layout").onclick = exportGpsLayout;
+    document.getElementById("btn-import-layout").onclick = () =>
+        document.getElementById("import-layout-file").click();
+    document.getElementById("import-layout-file").onchange = importGpsLayout;
 }
 
-function mapRender() {
-    if (!mapObj) return;
-    mapNodeLayer.clearLayers();
-    mapEdgeLayer.clearLayers();
-    mapEdges = [];
-    mapHighlighted = null;
-
-    var positioned = Object.keys(meshNodes).filter(function (id) {
-        return nodePositions[id] != null;
-    });
-
-    document.getElementById("map-empty").classList
-        .toggle("hidden", positioned.length > 0 || placementPending);
-
-    // --- DIRECTIONAL edges: each node's own next-hops, separately ---
-    positioned.forEach(function (id) {
-        (routesByNode[id]?.r || []).forEach(function (rt) {
-            var to = nodePositions[rt.n];
-            if (!to || rt.n === id) return;
-            if (rt.ri == null) return;   // no signal reading - no color
-            mapEdges.push({
-                a: id, b: rt.n, rssi: rt.ri, snr: rt.sn,
-                hops: rt.h, cost: rt.c,
-            });
-        });
-    });
-
-    // draw each direction as its own slightly-offset curved line so
-    // A->B and B->A are both visible
-    mapEdges.forEach(function (e) {
-        var from = nodePositions[e.a], to = nodePositions[e.b];
-        var line = L.polyline(
-            [[from.lat, from.lng], [to.lat, to.lng]],
-            { color: linkColor(e.rssi), weight: 3, opacity: 0.85 }
-        ).addTo(mapEdgeLayer);
-        // curve: nudge midpoint perpendicular by ~10% of length, toward
-        // each direction's own side, so paired directions separate
-        curveEdge(line, e, from, to);
-
-        line.addEventListener("mouseover", function (ev) {
-            L.popup({ closeButton: false })
-                .setLatLng(ev.latlng)
-                .setContent(`<b>${e.a.slice(-4)} → ${e.b.slice(-4)}</b><br>` +
-                    `RSSI ${e.rssi} dBm · SNR ${e.sn}<br>` +
-                    `${isBlacklisted(e.a, e.b) ? "<b>BLACKLISTED</b>" : ""}`)
-                .openOn(mapObj);
-        });
-        line.addEventListener("click", function () {
-            highlightRoute(e.a);   // show this node's whole route set
-        });
-        e.line = line;
-    });
-
-    // --- markers ---
-    positioned.forEach(function (id) {
-        var p = nodePositions[id];
-        var v = floodLevels[id]?.value;
-        var color = v != null ? floodClass(v).color : "var(--primary)";
-        var marker = L.circleMarker([p.lat, p.lng], {
-            radius: 9,
-            color: "#fff", weight: 2,
-            fillColor: color, fillOpacity: 0.95,
-        }).addTo(mapNodeLayer);
-        marker.bindTooltip(id, { direction: "top" });
-
-        if (id === placementPending) {
-            marker.setStyle({ radius: 13, dashArray: "4 3" });
-        }
-
-        marker.on("click", function () {
-            selectedNode = id;
-            renderSideCard();
-            graphRender();
-            highlightRoute(id);
-        });
-
-        // drag to adjust (circleMarker doesn't drag; use a small
-        // invisible draggable marker as the handle)
-        var drag = L.marker([p.lat, p.lng], {
-            icon: L.divIcon({ className: "drag-handle" }),
-            draggable: true,
-        }).addTo(mapNodeLayer);
-        drag.on("dragend", function (ev) {
-            var ll = ev.target.getLatLng();
-            nodePositions[id] = { lat: ll.lat, lng: ll.lng };
-            savePositions();
-            nodePositionChanged(id);
-        });
-        // keep drag handle glued to the circle marker
-        drag.on("drag", function (ev) {
-            var ll = ev.target.getLatLng();
-            marker.setLatLng(ll);
-        });
-    });
-
-    // fit view to what's placed
-    if (positioned.length) {
-        var bounds = L.latLngBounds(positioned.map(function (id) {
-            var p = nodePositions[id];
-            return [p.lat, p.lng];
-        }));
-        mapObj.fitBounds(bounds.pad(0.25));
+function updatePlacementBanner() {
+    const banner = document.getElementById("map-placement-banner");
+    const label = document.getElementById("placement-node-label");
+    if (placementPending) {
+        label.textContent = placementPending;
+        banner.classList.remove("hidden");
+    } else {
+        banner.classList.add("hidden");
     }
 }
 
-// offset paired directional edges so both directions are visible
-function curveEdge(line, e, from, to) {
-    // A>B and B>A pair up: give each a fixed perpendicular offset.
-    // Deterministic per pair: same edge pair always offsets the same
-    // way, so refreshing doesn't reshuffle the visual.
-    var key = [e.a, e.b].sort().join("~");
-    var sign = (e.a < e.b) ? 1 : -1;
-    var dx = to.lng - from.lng, dy = to.lat - from.lat;
-    var len = Math.sqrt(dx * dx + dy * dy) || 1;
-    var off = 0.00012 * sign;   // ~tens of meters at city zoom
-    var mx = (from.lng + to.lng) / 2 - (dy / len) * off;
-    var my = (from.lat + to.lat) / 2 + (dx / len) * off;
-    line.setLatLngs([
-        [from.lat, from.lng],
-        [my, mx],
-        [to.lat, to.lng],
-    ]);
+function autoPlaceMissingNodes() {
+    const center = mapObj ? mapObj.getCenter() : L.latLng(MAP_CENTER[0], MAP_CENTER[1]);
+    const groups = islands();
+    let islandOffsetLng = 0;
+
+    groups.forEach(isl => {
+        const missing = isl.members.filter(id => !nodePositions[id]);
+        if (!missing.length) return;
+        const radius = 0.0018 + missing.length * 0.0003;
+        missing.forEach((id, idx) => {
+            const angle = (idx / Math.max(missing.length, 1)) * Math.PI * 2;
+            nodePositions[id] = {
+                lat: Number((center.lat + radius * Math.sin(angle)).toFixed(6)),
+                lng: Number((center.lng + islandOffsetLng + radius * Math.cos(angle)).toFixed(6)),
+            };
+        });
+        islandOffsetLng += 0.0055;
+    });
+    savePositions();
 }
 
-// node's full route view on the map: its next-hops bright, everything
-// else dimmed; hovered/selected edge animated in ITS direction
-function highlightRoute(nodeId) {
-    var mine = {};
-    mapEdges.forEach(function (e) {
-        if (e.a === nodeId) mine[[e.a, e.b].join("~")] = e;
-    });
-    mapEdges.forEach(function (e) {
-        var key = [e.a, e.b].join("~");
-        if (key in mine) {
-            e.line.setStyle({ weight: 5, opacity: 1 });
-            // directed dash animation - flows A->B (this line's own
-            // direction, the node's own view of its neighbor)
-            animateFlow(e.line, mapObj, key);
-        } else {
-            e.line.setStyle({ weight: 2, opacity: 0.15 });
+function computeMapHalfLatLngs(pa, pb) {
+    const p1 = mapObj.latLngToLayerPoint([pa.lat, pa.lng]);
+    const p2 = mapObj.latLngToLayerPoint([pb.lat, pb.lng]);
+    const dx = p2.x - p1.x;
+    const dy = p2.y - p1.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const gap = Math.min(4, len * 0.12);
+    const ux = dx / len;
+    const uy = dy / len;
+    const mx = (p1.x + p2.x) / 2;
+    const my = (p1.y + p2.y) / 2;
+    return {
+        midA: mapObj.layerPointToLatLng(L.point(mx - ux * gap, my - uy * gap)),
+        midB: mapObj.layerPointToLatLng(L.point(mx + ux * gap, my + uy * gap)),
+        midCenter: mapObj.layerPointToLatLng(L.point(mx, my)),
+    };
+}
+
+function mapUpdateFloodVisuals() {
+    if (!mapObj) return;
+    Object.keys(mapMarkers).forEach(id => {
+        const flood = getFloodEntry(id);
+        const fCls = floodClassMm(flood.waterLevelMm);
+        const halo = mapHalos[id];
+        if (halo) {
+            halo.setRadius(35 + Math.min(220, flood.waterLevelMm * 0.08));
+            halo.setStyle({
+                color: fCls.color,
+                fillColor: fCls.color,
+                fillOpacity: flood.waterLevelMm >= 750 ? 0.22 : 0.08,
+            });
+        }
+        const marker = mapMarkers[id];
+        const el = marker?.getElement()?.querySelector(".map-node-pin");
+        if (el) {
+            el.style.background = fCls.color;
+        }
+        if (marker) {
+            marker.setTooltipContent(
+                `<b>${id}</b> · ${fCls.label} (${flood.waterLevelMm} mm)<br>Rain ${flood.rainfallMmph} mm/h · ${flood.temperatureC}°C`
+            );
         }
     });
-    mapHighlighted = { nodeId: nodeId };
 }
 
-// marching-dash CSS animation; class removed on next render.
-// (Leaflet redraws SVG per zoom; the class lives on the SVG path)
-function animateFlow(line, map, key) {
-    var el = line._path;   // leaflet's internal SVG path
-    if (!el) return;
-    el.classList.add("flow-" + btoa(unescape(encodeURIComponent(key))).slice(0, 8));
-    // simpler: one shared animation class - all highlighted edges flow
-    el.classList.add("flow-anim");
+function stopMapPacketAnimation() {
+    if (mapPacketAnimFrame) {
+        cancelAnimationFrame(mapPacketAnimFrame);
+        mapPacketAnimFrame = null;
+    }
+    if (mapPacketMarker && mapObj) {
+        mapObj.removeLayer(mapPacketMarker);
+        mapPacketMarker = null;
+    }
+}
+
+function startMapPacketAnimation() {
+    stopMapPacketAnimation();
+    if (!mapObj || !activeTrace || activeTrace.path.length < 2) return;
+
+    const pts = activeTrace.path.map(id => nodePositions[id]).filter(Boolean);
+    if (pts.length < 2) return;
+    if (!traceAnimStartTs) traceAnimStartTs = performance.now();
+
+    const packetIcon = L.divIcon({
+        className: "",
+        iconSize: [14, 14],
+        iconAnchor: [7, 7],
+        html: `<div class="map-packet-pin"></div>`,
+    });
+
+    mapPacketMarker = L.marker([pts[0].lat, pts[0].lng], {
+        icon: packetIcon,
+        interactive: false,
+        zIndexOffset: 2500,
+    }).addTo(mapObj);
+
+    const msPerHop = 750;
+
+    const tick = (now) => {
+        if (!mapPacketMarker || !activeTrace || activeTrace.path.length < 2) {
+            stopMapPacketAnimation();
+            return;
+        }
+        const livePts = activeTrace.path.map(id => nodePositions[id]).filter(Boolean);
+        if (livePts.length < 2) {
+            stopMapPacketAnimation();
+            return;
+        }
+        const segCount = livePts.length - 1;
+        const totalCycle = segCount * msPerHop;
+        const elapsed = Math.max(0, now - traceAnimStartTs) % totalCycle;
+        const segIdx = Math.min(segCount - 1, Math.floor(elapsed / msPerHop));
+        const t = (elapsed - segIdx * msPerHop) / msPerHop;
+        const p0 = livePts[segIdx];
+        const p1 = livePts[segIdx + 1];
+
+        if (p0 && p1) {
+            mapPacketMarker.setLatLng([
+                p0.lat + (p1.lat - p0.lat) * t,
+                p0.lng + (p1.lng - p0.lng) * t,
+            ]);
+        }
+        mapPacketAnimFrame = requestAnimationFrame(tick);
+    };
+    mapPacketAnimFrame = requestAnimationFrame(tick);
+}
+
+function mapRender(fitView = false) {
+    if (!mapObj) return;
+    mapHaloLayer.clearLayers();
+    mapEdgeLayer.clearLayers();
+    mapNodeLayer.clearLayers();
+    mapHalfLines = [];
+    mapMarkers = {};
+    mapHalos = {};
+
+    const positioned = Object.keys(meshNodes).sort().filter(id => nodePositions[id] != null);
+
+    document.getElementById("map-empty").classList
+        .toggle("hidden", positioned.length > 0 || Boolean(placementPending));
+    updatePlacementBanner();
+
+    const hasTrace = activeTrace && activeTrace.path.length >= 2;
+    const links = buildBidirectionalLinks(positioned);
+
+    links.forEach(link => {
+        const pa = nodePositions[link.a];
+        const pb = nodePositions[link.b];
+        const { midA, midB, midCenter } = computeMapHalfLatLngs(pa, pb);
+
+        const onTrace = hasTrace && traceHasEdge(link.a, link.b);
+        const weight = onTrace ? 6 : 4;
+        const opacity = hasTrace ? (onTrace ? 1 : 0.22) : 0.9;
+
+        const polyA = L.polyline(
+            [[pa.lat, pa.lng], midA],
+            { color: linkColor(link.aListensB?.ri), weight, opacity }
+        ).addTo(mapEdgeLayer);
+
+        const polyB = L.polyline(
+            [[pb.lat, pb.lng], midB],
+            { color: linkColor(link.bListensA?.ri), weight, opacity }
+        ).addTo(mapEdgeLayer);
+
+        let blLine = null;
+        let blMarker = null;
+        if (link.blacklisted) {
+            blLine = L.polyline(
+                [[pa.lat, pa.lng], [pb.lat, pb.lng]],
+                { color: "#dc2626", weight: 2.5, dashArray: "6 5", interactive: false }
+            ).addTo(mapEdgeLayer);
+
+            const blIcon = L.divIcon({
+                className: "",
+                iconSize: [16, 16],
+                iconAnchor: [8, 8],
+                html: `<div class="map-bl-badge" title="Blacklisted Link">✕</div>`,
+            });
+            blMarker = L.marker(midCenter, { icon: blIcon, interactive: false }).addTo(mapEdgeLayer);
+        }
+
+        const bindLinkHover = (poly, side) => {
+            poly.on("mouseover", ev => {
+                const fmt = rt => rt
+                    ? `${rt.ri ?? "—"} dBm · SNR ${rt.sn ?? "—"} dB`
+                    : "no direct report";
+                L.popup({ closeButton: false, offset: [0, -4] })
+                    .setLatLng(ev.latlng)
+                    .setContent(
+                        `<div style="${side === "a" ? "font-weight:700" : ""}">${link.b} → ${link.a} (at ${link.a}): ${fmt(link.aListensB)}</div>` +
+                        `<div style="${side === "b" ? "font-weight:700" : ""}">${link.a} → ${link.b} (at ${link.b}): ${fmt(link.bListensA)}</div>` +
+                        (link.blacklisted ? `<div style="color:#dc2626;font-weight:700">✕ BLACKLISTED BY LINK POLICY</div>` : "")
+                    )
+                    .openOn(mapObj);
+            });
+            poly.on("click", () => highlightMapRoutes(side === "a" ? link.a : link.b));
+        };
+
+        bindLinkHover(polyA, "a");
+        bindLinkHover(polyB, "b");
+        mapHalfLines.push({ a: link.a, b: link.b, polyA, polyB, blLine, blMarker, link });
+    });
+
+    positioned.forEach(id => {
+        const p = nodePositions[id];
+        const flood = getFloodEntry(id);
+        const fCls = floodClassMm(flood.waterLevelMm);
+        const haloRadius = 35 + Math.min(220, flood.waterLevelMm * 0.08);
+
+        const halo = L.circle([p.lat, p.lng], {
+            radius: haloRadius,
+            color: fCls.color,
+            weight: 1,
+            fillColor: fCls.color,
+            fillOpacity: flood.waterLevelMm >= 750 ? 0.22 : 0.08,
+            interactive: false,
+        }).addTo(mapHaloLayer);
+        mapHalos[id] = halo;
+
+        const icon = L.divIcon({
+            className: "",
+            iconSize: [28, 28],
+            iconAnchor: [14, 14],
+            html: `<div class="map-node-pin${selectedNode === id ? " selected" : ""}" style="background:${fCls.color}">${id.slice(-3)}</div>`,
+        });
+
+        const marker = L.marker([p.lat, p.lng], {
+            icon,
+            draggable: mapDragEnabled,
+        }).addTo(mapNodeLayer);
+
+        marker.bindTooltip(
+            `<b>${id}</b> · ${fCls.label} (${flood.waterLevelMm} mm)<br>Rain ${flood.rainfallMmph} mm/h · ${flood.temperatureC}°C`,
+            { direction: "top", offset: [0, -12] }
+        );
+
+        marker.on("click", () => {
+            selectedNode = id;
+            setActiveTrace(null, null);
+            mapRender(false);
+            highlightMapRoutes(id);
+            renderSideCard();
+            graphRender();
+        });
+
+        marker.on("drag", ev => {
+            const ll = ev.target.getLatLng();
+            nodePositions[id] = { lat: Number(ll.lat.toFixed(6)), lng: Number(ll.lng.toFixed(6)) };
+            halo.setLatLng(ll);
+            updateMapLinksDuringDrag();
+        });
+
+        marker.on("dragend", () => {
+            savePositions();
+            renderSideCard();
+            renderFloodList();
+        });
+
+        mapMarkers[id] = marker;
+    });
+
+    startMapPacketAnimation();
+
+    if (fitView && positioned.length) {
+        snapMapToIsland(selectedIslandId);
+    }
+}
+
+function updateMapLinksDuringDrag() {
+    if (!mapObj) return;
+    mapHalfLines.forEach(item => {
+        const pa = nodePositions[item.a];
+        const pb = nodePositions[item.b];
+        if (!pa || !pb) return;
+        const { midA, midB, midCenter } = computeMapHalfLatLngs(pa, pb);
+        item.polyA.setLatLngs([[pa.lat, pa.lng], midA]);
+        item.polyB.setLatLngs([[pb.lat, pb.lng], midB]);
+        if (item.blLine) {
+            item.blLine.setLatLngs([[pa.lat, pa.lng], [pb.lat, pb.lng]]);
+        }
+        if (item.blMarker) {
+            item.blMarker.setLatLng(midCenter);
+        }
+    });
+}
+
+function highlightMapRoutes(nodeId) {
+    mapHalfLines.forEach(item => {
+        const connected = item.a === nodeId || item.b === nodeId;
+        item.polyA.setStyle({ weight: connected ? 6 : 3, opacity: connected ? 1 : 0.2 });
+        item.polyB.setStyle({ weight: connected ? 6 : 3, opacity: connected ? 1 : 0.2 });
+    });
+}
+
+function snapMapToIsland(islandId) {
+    if (!mapObj) return;
+    const targetIsl = islands().find(i => i.id === islandId);
+    const candidateIds = targetIsl ? targetIsl.members : Object.keys(meshNodes);
+    const pts = candidateIds
+        .map(id => nodePositions[id])
+        .filter(Boolean)
+        .map(p => [p.lat, p.lng]);
+
+    if (!pts.length) return;
+    if (pts.length === 1) {
+        mapObj.setView(pts[0], Math.max(mapObj.getZoom(), 15));
+    } else {
+        mapObj.fitBounds(L.latLngBounds(pts).pad(0.28));
+    }
+}
+
+function exportGpsLayout() {
+    const payload = {
+        exported_at: new Date().toISOString(),
+        positions: nodePositions,
+        flood_sandbox: floodData,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "riverguard_layout.json";
+    a.click();
+    URL.revokeObjectURL(a.href);
+}
+
+function importGpsLayout(ev) {
+    const file = ev.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+        try {
+            const parsed = JSON.parse(reader.result);
+            if (parsed.positions) {
+                nodePositions = parsed.positions;
+                savePositions();
+            }
+            if (parsed.flood_sandbox) {
+                floodData = parsed.flood_sandbox;
+                saveFlood();
+            }
+            mapRender(true);
+            graphRender();
+            renderSideCard();
+            renderFloodList();
+        } catch (err) {
+            alert("Invalid layout JSON file: " + err.message);
+        }
+    };
+    reader.readAsText(file);
+    ev.target.value = "";
 }

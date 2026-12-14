@@ -20,7 +20,7 @@ BLACKLIST_TOPIC = "mesh/control/blacklist"
 
 def _make_mqtt_client():
     try:
-        return mqtt.Client(mqtt.CallbackAPIVersion.VERSION1)
+        return mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
     except AttributeError:
         return mqtt.Client()
 

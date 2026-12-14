@@ -24,7 +24,6 @@ docker run --rm -it ^
     -e MQTT_BROKER=riverguard-eclipse ^
     -e MQTT_PORT=1883 ^
     -v "%CORE_DIR%\data:/app/data" ^
-    riverguard-tools simulate --rate 3.0
+    riverguard-tools simulate --rate 3
 
-pause
 exit /b 0

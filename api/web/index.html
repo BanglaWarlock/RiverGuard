@@ -4,87 +4,153 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>RiverGuard — Network Monitoring</title>
+  <link rel="icon" href="data:,">
+  <title>RiverGuard — Mesh & Flood Monitoring</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=7">
 </head>
 
 <body>
   <header>
-    <div class="brand">RiverGuard <span class="tag">network monitoring</span></div>
+    <div class="brand">RiverGuard <span class="tag">mesh & flood monitor</span></div>
     <nav class="tabs">
       <button type="button" class="tab active" data-tab="network">Network</button>
-      <button type="button" class="tab" data-tab="map">Map</button>
-      <button type="button" class="tab" data-tab="flood">Flood Edit</button>
+      <button type="button" class="tab" data-tab="map">Live Map</button>
+      <button type="button" class="tab" data-tab="flood">Flood Sandbox</button>
       <button type="button" class="tab" data-tab="stream">Stream</button>
     </nav>
     <div class="header-right">
       <span class="stats-line" id="stats-line"></span>
+      <button type="button" class="tool-btn active" id="btn-toggle-drawer"
+        title="Show/hide right inspector drawer">Inspector</button>
       <button type="button" id="theme-btn" title="Toggle light/dark">◐</button>
       <button type="button" id="refresh-btn" title="Reload all data">⟳</button>
     </div>
   </header>
 
   <main>
-    <!-- TAB 1: network graph -->
+    <!-- TAB 1: network topology graph -->
     <section id="tab-network" class="tab-panel active">
-      <div id="graph-canvas"></div>
-      <div id="blacklist-panel">
-        <h2>Link policy</h2>
-        <div id="blacklist-current"></div>
-        <h2>History</h2>
-        <div id="blacklist-history"></div>
-      </div>
-      <aside id="side-card">
-        <div class="side-tabs">
-          <button type="button" class="side-tab active" data-side="network">Network</button>
-          <button type="button" class="side-tab" data-side="flood">Flood</button>
+      <div id="graph-canvas">
+        <div class="overlay-toolbar" id="network-toolbar">
+          <label class="tool-group">
+            <span>Island</span>
+            <select id="network-island-select" class="island-select"></select>
+          </label>
+          <button type="button" class="tool-btn" id="btn-group-islands"
+            title="Cluster nodes by connected island">Cluster Islands</button>
+          <button type="button" class="tool-btn" id="btn-toggle-hull-fill" title="Toggle island background shading">Hull
+            Fill: OFF</button>
+          <button type="button" class="tool-btn" id="btn-reset-graph" title="Reset saved graph layout">Reset
+            Layout</button>
+          <button type="button" class="tool-btn" id="btn-fit-graph" title="Fit all nodes in view">Fit View</button>
+          <button type="button" class="tool-btn hidden" id="btn-clear-trace"
+            title="Stop active multi-hop route trace">Clear Trace</button>
         </div>
-        <div id="side-content"></div>
-      </aside>
+      </div>
     </section>
 
-    <!-- TAB 2: map -->
+    <!-- TAB 2: live geographic / virtual GPS map -->
     <section id="tab-map" class="tab-panel">
       <div id="map"></div>
-      <div id="map-empty" class="empty-note">
-        Nodes will appear on the map once GPS positions are available
-        (set manually in the side card, or reported by hardware).
+
+      <div class="overlay-toolbar map-toolbar" id="map-toolbar">
+        <label class="tool-group">
+          <span>Island</span>
+          <select id="map-island-select" class="island-select"></select>
+        </label>
+        <button type="button" class="tool-btn" id="btn-auto-place"
+          title="Place any unpositioned nodes near map center">Auto-Place Missing</button>
+        <button type="button" class="tool-btn active" id="btn-toggle-drag" title="Toggle node dragging on map">Drag:
+          ON</button>
+        <button type="button" class="tool-btn" id="btn-toggle-grid"
+          title="Switch between map tiles and offline lab grid">Offline Grid</button>
+        <button type="button" class="tool-btn" id="btn-export-layout"
+          title="Download node coordinates & flood JSON">Save Layout</button>
+        <button type="button" class="tool-btn" id="btn-import-layout" title="Load node coordinates & flood JSON">Load
+          Layout</button>
+        <input type="file" id="import-layout-file" accept=".json" hidden>
+      </div>
+
+      <div id="map-placement-banner" class="placement-banner hidden">
+        Click anywhere on the map to place <b id="placement-node-label"></b>
+        <button type="button" class="tool-btn" id="btn-cancel-place">Cancel</button>
+      </div>
+
+      <div id="map-empty" class="empty-note hidden">
+        No nodes discovered yet. Start the backend simulator or gateway to populate nodes.
       </div>
     </section>
 
-    <!-- TAB 3: flood edit -->
+    <!-- TAB 3: flood & environmental sandbox -->
     <section id="tab-flood" class="tab-panel">
       <div class="flood-edit">
-        <h2>Flood levels (local demo data)</h2>
-        <p class="note">Stored in this browser only. Levels are continuous
-          and grouped into classes for display.</p>
+        <div class="flood-header">
+          <div>
+            <h2>Flood & Environmental Sandbox</h2>
+            <p class="note">Run time-evolving basin scenarios alongside the live mesh simulator, or tune nodes manually.
+              Click any node card to view its individual hydrographs in the inspector.</p>
+          </div>
+          <div class="scenario-bar">
+            <span id="sim-status-pill" class="pill hidden">Idle</span>
+            <button type="button" class="tool-btn" id="btn-sim-dry"
+              title="Simulate diurnal dry-weather temperature, humidity, and calm river flow">Baseline Dry</button>
+            <button type="button" class="tool-btn" id="btn-sim-rain"
+              title="Simulate a moving monsoon squall with delayed runoff rise">Monsoon Squall</button>
+            <button type="button" class="tool-btn primary" id="btn-sim-wave"
+              title="Simulate an upstream flash-flood crest propagating downstream">Flash Flood Wave</button>
+            <button type="button" class="tool-btn" id="btn-sim-compound"
+              title="Simulate coastal tidal backwater meeting upstream rainfall runoff">Compound Tide+Rain</button>
+            <button type="button" class="tool-btn danger" id="btn-sim-stop" disabled>Stop</button>
+          </div>
+        </div>
         <div id="flood-list"></div>
       </div>
     </section>
 
-    <!-- TAB 4: stream -->
+    <!-- TAB 4: live SSE stream -->
     <section id="tab-stream" class="tab-panel">
       <div class="stream-view">
         <div class="stream-controls">
+          <label class="tool-group">
+            <span>Filter</span>
+            <select id="stream-filter">
+              <option value="all">All events</option>
+              <option value="telemetry">Telemetry</option>
+              <option value="route">Route reports</option>
+              <option value="blacklist">Blacklist</option>
+            </select>
+          </label>
+          <button type="button" class="tool-btn" id="btn-clear-stream">Clear Feed</button>
         </div>
         <div id="stream-feed"></div>
       </div>
     </section>
+
+    <!-- RESIZABLE & COLLAPSIBLE 2-TAB RIGHT INSPECTOR -->
+    <aside id="side-card">
+      <div id="side-resizer" title="Drag to resize inspector panel"></div>
+      <div class="side-tabs">
+        <button type="button" class="side-tab active" data-side="network">Network</button>
+        <button type="button" class="side-tab" data-side="flood">Flood & Env</button>
+        <button type="button" class="side-close" id="btn-close-drawer" title="Collapse panel">✕</button>
+      </div>
+      <div id="side-content"></div>
+    </aside>
   </main>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="js/config.js"></script>
-  <script src="js/state.js"></script>
-  <script src="js/api.js"></script>
-  <script src="js/graph.js"></script>
-  <script src="js/mapview.js"></script>
-  <script src="js/flood.js"></script>
-  <script src="js/sidebar.js"></script>
-  <script src="js/streamtab.js"></script>
-  <script src="js/stream.js"></script>
-  <script src="js/main.js"></script>
-  <script src="js/blacklistpanel.js"></script>
+  <script src="js/config.js?v=6"></script>
+  <script src="js/state.js?v=6"></script>
+  <script src="js/api.js?v=6"></script>
+  <script src="js/graph.js?v=6"></script>
+  <script src="js/mapview.js?v=6"></script>
+  <script src="js/flood.js?v=6"></script>
+  <script src="js/sidebar.js?v=6"></script>
+  <script src="js/blacklistpanel.js?v=6"></script>
+  <script src="js/streamtab.js?v=6"></script>
+  <script src="js/stream.js?v=6"></script>
+  <script src="js/main.js?v=6"></script>
 </body>
 
 </html>
