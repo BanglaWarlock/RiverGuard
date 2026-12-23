@@ -51,12 +51,12 @@ class PartitionedWorkerPool:
         with part.cond:
             if len(part.queue) >= self.max_queue:
                 part.dropped += 1
-                if part.dropped == 1 or part.dropped % 100 == 0:
+                if part.dropped == 1 or part.dropped % 100 == 0: # prevent log spam, but still log first and every 100th drop
                     logger.log_error(
                         f"worker_pool[{idx}]",
                         f"Buffer full ({self.max_queue}) during DB outage; dropped {part.dropped} oldest packet(s)",
                     )
-            part.queue.append(item)
+            part.queue.append(item) # dequeue append will auto kick oldest message
             part.cond.notify()
 
     def _worker_loop(self, idx):

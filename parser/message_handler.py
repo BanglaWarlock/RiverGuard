@@ -9,7 +9,6 @@ One handle_* function per message type. Each follows the same recipe:
     3. notify the API through Redis            (ONLY if live state really advanced)
 
 Each step is retried on its own, so a failure in step 2 never repeats step 1
-(which would store the same message twice).
 
 Database writes are guaranteed with exponential retry backoff and automatic
 index/collection re-creation. Redis is best-effort: it can never block or
@@ -30,9 +29,10 @@ _last_db_error_log = 0.0
 _db_log_lock = threading.Lock()
 _index_lock = threading.Lock()
 
-
 def _log_db_retry(source, err, backoff):
-    """Rate-limited: during a DB outage every worker would otherwise log constantly."""
+    """Rate-limited, ie during a DB outage.
+    Limits error log to once per 15 seconds
+    """
     global _last_db_error_log
     now = time.monotonic()
     with _db_log_lock:
@@ -40,11 +40,11 @@ def _log_db_retry(source, err, backoff):
             _last_db_error_log = now
             logger.log_error(source, f"MongoDB write failed (retrying in {backoff:.1f}s): {err}")
 
-
 def _run_db_with_retry(source, operation):
     """Run one MongoDB operation until it succeeds or the parser is shutting down.
-    Returns the operation's result, or None if shutdown interrupted it."""
-    backoff = 0.5
+    Returns the operation's result, or None if shutdown interrupted it.
+    """
+    backoff = 1.0
     while not state.stop_event.is_set():
         try:
             if state.state.get("indexes_dirty"):
@@ -56,20 +56,20 @@ def _run_db_with_retry(source, operation):
             state.state["indexes_dirty"] = True
             _log_db_retry(source, e, backoff)
             state.stop_event.wait(timeout=backoff)
-            backoff = min(backoff * 2.0, 5.0)
+            backoff = min(backoff + 1.0, 5.0)
     return None
 
-
 def _notify(node_id, data, now):
-    """Publish one event on the single Redis channel. Never raises."""
+    """Publish one event on the single Redis channel. 
+    Never raises.
+    """
     redis_helper.publish(config.REDIS_CHANNEL, {
         "node_id": node_id,
         "data": data,
         "ts": now.isoformat(),
     })
 
-
-# mesh/{node}/telemetry - node health report (QoS 1)
+# mesh/{node}/telemetry (QoS 1)
 def handle_mesh_telemetry(node_id, payload, received_at=None):
     now = received_at or db_helper.utcnow()
     try:
@@ -83,8 +83,8 @@ def handle_mesh_telemetry(node_id, payload, received_at=None):
         logger.log_error("handle_mesh_telemetry", e)
 
 
-# mesh/route/{node} - one node's routing table (QoS 0). Stored raw, plus a
-# change log entry whenever the routing TOPOLOGY differs from the previous report.
+# mesh/route/{node} (QoS 0). 
+# Stored raw, plus a change log entry if TOPOLOGY changes.
 def handle_mesh_route(node_id, payload, received_at=None):
     now = received_at or db_helper.utcnow()
     try:
@@ -106,7 +106,7 @@ def handle_mesh_route(node_id, payload, received_at=None):
         logger.log_error("handle_mesh_route", e)
 
 
-# flood/{node}/data - water level, rainfall, temperature, humidity, GPS (QoS 1)
+# flood/{node}/data (QoS 1)
 def handle_flood_data(node_id, payload, received_at=None):
     now = received_at or db_helper.utcnow()
     try:
@@ -120,7 +120,7 @@ def handle_flood_data(node_id, payload, received_at=None):
         logger.log_error("handle_flood_data", e)
 
 
-# mesh/control/blacklist and mesh/control/{network}/blacklist - link policy
+# mesh/control/blacklist and mesh/control/{network}/blacklist (retained)
 def handle_mesh_blacklist(network, payload, received_at=None):
     now = received_at or db_helper.utcnow()
     try:

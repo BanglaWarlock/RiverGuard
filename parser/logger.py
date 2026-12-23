@@ -11,10 +11,9 @@ import datetime
 import os
 import threading
 
-LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
-LOG_FILE = os.path.join(LOG_DIR, "parser_errors.log")
+LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs") # directory relative path
+LOG_FILE = os.path.join(LOG_DIR, "parser_errors.log") # file name
 _log_lock = threading.Lock()
-
 
 def log_error(source, error):
     """Append one timestamped error line. Never raises."""
