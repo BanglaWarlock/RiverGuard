@@ -6,6 +6,9 @@ Start the program by running this file.
 Creates the FastAPI app, connects to MongoDB (with startup retry backoff)
 and Redis (optional, auto-reconnecting), serves the REST endpoints,
 the SSE stream, and the website.
+
+The API only READS. The API adds only the indexes its own queries
+need, and only on collections that already exist (connections.ensure_api_indexes).
 """
 
 import asyncio
@@ -22,7 +25,11 @@ import uvicorn
 import config
 import connections
 import logger
-import endpoints
+import routes_blacklist
+import routes_flood
+import routes_history
+import routes_nodes
+import routes_topology
 import sse
 import state
 
@@ -41,16 +48,22 @@ async def lifespan(app):
         raise
 
     await connections.setup_redis()
+    index_task = asyncio.create_task(connections.index_worker())   # waits for the parser's collections
 
     try:
         yield
     finally:
         state.stop_event.set()
+        index_task.cancel()
         await connections.cleanup_redis()
         connections.cleanup_database()
 
 
-app = FastAPI(title="RiverGuard API", lifespan=lifespan)
+app = FastAPI(
+    title="RiverGuard API",
+    description="Read-only access to the RiverGuard mesh and flood data. Times are UTC.",
+    lifespan=lifespan,
+)
 
 # CORS: the website may be served from a different origin.
 app.add_middleware(
@@ -73,7 +86,11 @@ def handle_pymongo_error(request: Request, exc: PyMongoError):
 
 # Routers FIRST (order matters): endpoints must be registered before the
 # static website mount below, or "/" would swallow them.
-app.include_router(endpoints.router)
+app.include_router(routes_nodes.router)
+app.include_router(routes_topology.router)
+app.include_router(routes_flood.router)
+app.include_router(routes_history.router)
+app.include_router(routes_blacklist.router)
 app.include_router(sse.router)
 
 # Website LAST: GET / serves web/index.html. Mounted only if the
