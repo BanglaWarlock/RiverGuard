@@ -1,6 +1,8 @@
 @echo off
+REM RiverGuard - remove ONLY seeded data (nodes flagged is_seeded, their history, the seed network's blacklists).
+REM Closes by itself when everything worked. Pauses only when there is an error.
 setlocal
-set CORE_DIR=%~dp0..\core
+set "CORE_DIR=%~dp0..\core"
 
 docker network inspect riverguard-docker-network >nul 2>&1
 if errorlevel 1 (
@@ -34,12 +36,17 @@ docker run --rm ^
     -e MQTT_BROKER=riverguard-eclipse ^
     -e MQTT_PORT=1883 ^
     -v "%CORE_DIR%\data:/app/data" ^
-    riverguard-tools clear-db --mode seeded
+    riverguard-tools clear-db --mode seeded %*
+set "RC=%errorlevel%"
 
 if "%PARSER_WAS_RUNNING%"=="1" (
     echo [clear-seeded] Restarting riverguard-parser...
     docker start riverguard-parser >nul
-    pause
 )
 
+if not "%RC%"=="0" (
+    echo [clear-seeded] FAILED with exit code %RC% - see the output above.
+    pause
+    exit /b %RC%
+)
 exit /b 0

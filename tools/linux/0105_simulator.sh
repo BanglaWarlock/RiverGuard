@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# RiverGuard - run interactive multi-hop MQTT mesh simulator.
+# RiverGuard - live MQTT simulator: every node cold-starts, then publishes until Ctrl+C.
+# Extra options pass through, for example:
+#   ./0105_simulator.sh --rate 20 --no-faults
+#   ./0105_simulator.sh --legacy-topic --duration 600
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CORE_DIR="$(cd "$SCRIPT_DIR/../core" && pwd)"
 
@@ -21,4 +24,12 @@ docker run --rm -it \
     -e MQTT_BROKER=riverguard-eclipse \
     -e MQTT_PORT=1883 \
     -v "$CORE_DIR/data:/app/data" \
-    riverguard-tools simulate --rate 3.0
+    riverguard-tools simulate "$@"
+EXIT_CODE=$?
+
+# 130 = stopped with Ctrl+C, which is the normal way to end it
+if [[ "$EXIT_CODE" -ne 0 && "$EXIT_CODE" -ne 130 ]]; then
+    echo "[simulate] FAILED with exit code $EXIT_CODE - see the output above."
+    exit $EXIT_CODE
+fi
+exit 0

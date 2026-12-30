@@ -1,5 +1,6 @@
 @echo off
 REM RiverGuard - API container standalone (debugging; compose is the normal mode).
+REM Already running? Stop it first with 0602_stop_api.bat.
 set API_DIR=%~dp0..\..\api
 
 docker ps --filter "name=riverguard-mongo" --filter "status=running" --format "{{.Names}}" | find "riverguard-mongo" >nul
@@ -11,7 +12,7 @@ if errorlevel 1 (
 
 docker ps --filter "name=riverguard-api" --filter "status=running" --format "{{.Names}}" | find "riverguard-api" >nul
 if not errorlevel 1 (
-    echo [api] riverguard-api is already running. Stop it first.
+    echo [api] riverguard-api is already running. Stop it first with 0602_stop_api.bat.
     pause
     exit /b 1
 )

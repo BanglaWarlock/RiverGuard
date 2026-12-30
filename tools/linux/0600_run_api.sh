@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # RiverGuard - API container standalone (debugging; compose is the normal mode).
+# Already running? Stop it first with ./0602_stop_api.sh.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 API_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)/api"
 
@@ -11,7 +12,7 @@ if ! docker ps --filter "name=^riverguard-mongo$" --filter "status=running" --fo
 fi
 
 if docker ps --filter "name=^riverguard-api$" --filter "status=running" --format "{{.Names}}" | grep -qx "riverguard-api"; then
-    echo "[api] riverguard-api is already running. Stop it first."
+    echo "[api] riverguard-api is already running. Stop it first with ./0602_stop_api.sh."
     exit 1
 fi
 

@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>RiverGuard seeded week - preview</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#f5f7fa;--card:#fff;--ink:#1c2733;--mut:#6b7a8c;--line:#dde3ea;--pri:#0b6bcb;--bad:#d64545;--warn:#e0a100;--ok:#2e9e6a;--vio:#7c4dff}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:#fff;border-bottom:1px solid var(--line);padding:14px 22px}
+h1{margin:0;font-size:20px}h2{font-size:15px;margin:0 0 8px}.sub{color:var(--mut);font-size:12.5px;margin-top:2px}
+.cards{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}.stat{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 12px;min-width:110px}
+.stat b{display:block;font-size:17px}.stat span{color:var(--mut);font-size:11.5px}
+#bar{position:sticky;top:0;z-index:5;background:#fff;border-bottom:1px solid var(--line);padding:8px 22px}
+#bar .row{display:flex;gap:12px;align-items:center}#clock{font-weight:600;min-width:190px}
+#bar input[type=range]{flex:1}button,select{font:inherit;border:1px solid var(--line);background:#fff;border-radius:6px;padding:4px 10px;cursor:pointer}
+button.on{background:var(--pri);color:#fff;border-color:var(--pri)}
+#ev{position:relative;height:18px;margin:2px 0 0 0}#ev i{position:absolute;top:0;height:14px;border-radius:2px;opacity:.85}
+nav{display:flex;gap:4px;padding:10px 22px 0;flex-wrap:wrap}nav button{border-radius:6px 6px 0 0}
+main{padding:0 22px 40px}section{display:none;background:var(--card);border:1px solid var(--line);border-radius:0 8px 8px 8px;padding:14px}section.on{display:block}
+.grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:14px}.g3{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:10px}
+.chart{border:1px solid var(--line);border-radius:8px;padding:4px 6px;background:#fff;cursor:pointer}.chart.sel{border-color:var(--pri);box-shadow:0 0 0 1px var(--pri)}
+.chart .t{font-size:12px;font-weight:600}.chart .t span{color:var(--mut);font-weight:400}
+svg text{font:10.5px sans-serif;fill:#51606f}svg .cur{stroke:#111;stroke-width:1;stroke-dasharray:3 2}
+table{border-collapse:collapse;width:100%;font-size:12.5px}th,td{padding:4px 7px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}th{color:var(--mut);font-weight:600;position:sticky;top:0;background:#fff}
+tr.hl td{background:#eaf3ff}.bad{color:var(--bad)}.ok{color:var(--ok)}.mut{color:var(--mut)}.pill{display:inline-block;border-radius:10px;padding:0 7px;font-size:11px;background:#eef2f6}
+.pill.r{background:#fde8e8;color:var(--bad)}.pill.a{background:#fff3d6;color:#8a6500}.pill.g{background:#e3f6ec;color:var(--ok)}
+.scroll{max-height:430px;overflow:auto;border:1px solid var(--line);border-radius:6px}.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--mut);margin:6px 0}
+.legend i{display:inline-block;width:18px;height:0;border-top:3px solid;vertical-align:middle;margin-right:4px}
+.about{background:#eef5fd;border:1px solid #cfe2f7;border-radius:6px;padding:7px 11px;margin-bottom:12px;font-size:13px}.note{color:var(--mut);font-size:12.5px;margin:4px 0 10px}.mx td{text-align:center;font-size:11px;padding:3px 5px;border:1px solid #fff}
+.mx th{font-size:11px}.bar{height:8px;background:var(--pri);border-radius:3px}
+</style></head><body>
+<header><h1 id="title"></h1><div class="sub" id="subtitle"></div><div class="cards" id="cards"></div></header>
+<div id="bar"><div class="row"><button id="play">Play</button><span id="clock"></span>
+<input type="range" id="slider" min="0" step="60"><label>speed <select id="spd"><option value="900">15 min/s</option><option value="3600" selected>1 h/s</option><option value="14400">4 h/s</option></select></label></div>
+<div id="ev"></div></div>
+<nav id="tabs"></nav>
+<main>
+<section id="s-map"><div class="about">What this shows: the mesh at the time chosen on the slider. Node colour is its water level; the blue links are the paths in the selected node's routing table (hover a table row to highlight one path). The table on the right is that node's own view, including where it disagrees with its next hop.</div><div class="grid"><div><h2>Topology at the selected time</h2>
+<div class="legend"><span><i style="border-color:#b7c2cf"></i>radio link</span><span><i style="border-color:#d64545;border-top-style:dashed"></i>blacklisted</span><span><i style="border-color:#0b6bcb"></i>used by the selected node's routes</span><span><i style="border-color:#e0a100"></i>highlighted route</span><span><i style="border-color:#7a0000;border-top-style:dotted"></i>radio cut</span><span><i style="border-color:#e07b00"></i>radio fade</span><span><i style="border-color:#2e9e6a"></i>link improved</span><span>fill = water level, amber ring = no GPS fix, grey = powered off / not yet booted, star = gateway</span></div>
+<svg id="map" viewBox="0 0 680 470" width="100%"></svg></div>
+<div><h2 id="ntitle"></h2><div id="nfacts" class="note"></div><div class="scroll" style="max-height:340px"><table id="rt"></table></div>
+<div class="note" id="rtnote"></div></div></div></section>
+<section id="s-flood"><div class="about">What this shows: the water level, rain, temperature and humidity every node reported (the flood topic). One chart per node, plus all nodes overlaid, with the slider position as the dashed line.</div><div class="note">Each node was given a random water profile by the generator (stable, responsive, flashy, tidal, creeping or noisy). Blue bands are rain storms across the basin. Click a chart to select that node.</div>
+<div style="margin-bottom:8px">Metric <select id="fmetric"><option value="wl">Water level (mm)</option><option value="rain">Rain (mm/h)</option><option value="temp">Temperature (C)</option><option value="hum">Humidity (%)</option></select></div>
+<div class="g3" id="fgrid"></div><h2 style="margin-top:16px">All nodes, water level</h2><div id="fall"></div></section>
+<section id="s-net"><div class="about">What this shows: the radio quality each node measured to its direct neighbours, taken from the first-hop RSSI and SNR in its route reports. One line per neighbour; lines vanish while the link is lost, banned or the node is off.</div><div class="g3" id="qgrid"></div><h2 style="margin-top:16px">Packet counts (secondary)</h2><div class="note">Packets sent and received per minute, from the cumulative telemetry counters. A counter reset is a power cycle; nodes near the centre carry forwarded traffic.</div><div class="g3" id="tgrid"></div></section>
+<section id="s-route"><div class="about">What this shows: how every node's routing table was built from nothing after first boot, who currently routes through whom, how often tables change, and the full change log (what the parser stores in route_changes).</div><h2>How each node learned the mesh (first 90 minutes)</h2><div class="note">Number of destinations in each node's own routing table. Nodes start empty and fill in as hellos arrive, so tables differ node to node for a while.</div><div id="learn"></div>
+<h2 style="margin-top:16px">Who routes through whom, right now</h2><div class="note">Row = a node, column = destination, cell = the node's NEXT HOP as of the selected time. An amber cell means the node's view disagrees with its next hop's own route (it has not heard the newer table yet). Click a row to inspect that node.</div><div class="scroll" style="max-height:none;overflow-x:auto"><table class="mx" id="mx"></table></div>
+<h2 style="margin-top:16px">Route changes per 6 hours</h2><div class="note">Darker = more changes in that node's routing table.</div><div id="heat"></div>
+<h2 style="margin-top:16px">Route-change log</h2><div style="margin-bottom:6px">Node <select id="lnode"></select> Kind <select id="lkind"><option value="">all</option><option value="1">changes only</option><option value="0">baselines only</option></select> <span class="mut" id="lcount"></span></div>
+<div class="scroll"><table id="log"></table></div></section>
+<section id="s-ev"><div class="about">What this shows: the control side. Links the station blacklisted, radio cuts / fades / improvements, when nodes were powered off and had to cold-start again (a rebooted node restarts its sequence numbers, has an empty table and waits for a GPS fix), GPS gaps, and the true link strength over time.</div><h2>Link events</h2><div class="note">Red = the station blacklisted the link (policy). Dark red = the radio link was physically cut, orange = heavy fade (rain), green = the link got better. Nodes only act on a blacklist after it has travelled over the mesh; radio changes are noticed by the nodes themselves (neighbour timeouts, new hellos), and the new paths then spread table by table.</div><div id="bans"></div>
+<h2 style="margin-top:16px">Power and GPS per node</h2><div class="note">Grey = powered off, amber = powered but no GPS fix (the node reports 0,0 and the website would keep showing its last known position).</div><div id="gpsg"></div>
+<h2 style="margin-top:16px">Link quality (noise-free RSSI, includes radio events)</h2><div style="margin-bottom:6px">Link <select id="lksel"></select></div><div id="lkchart"></div>
+<h2 style="margin-top:16px">Blacklist versions published</h2><div class="scroll"><table id="bltab"></table></div></section>
+<section id="s-sum"><div class="about">What this shows: one row per node with the profile the generator chose, boot and convergence times, and flood statistics. Click a row to select the node.</div><h2>Per-node summary</h2><div class="scroll" style="max-height:none"><table id="sumtab"></table></div>
+<h2 style="margin-top:16px">Storms</h2><div id="storms" class="note"></div></section>
+</main>
+<script>
+const D=__DATA__;
+const M=D.meta,N=D.nodes.length,S=M.span,NM=i=>D.nodes[i].id,GW=M.gateway;
+let T=S,sel=M.centre_id,hl=null,fmetric="wl";
+const $=id=>document.getElementById(id);
+const fmtT=s=>{const d=new Date(M.start_ms+s*1000);return d.toUTCString().slice(0,22).replace(" GMT","")+" UTC"};
+const dur=s=>{s=Math.round(s);if(s<90)return s+" s";if(s<5400)return Math.round(s/60)+" min";return (s/3600).toFixed(1)+" h"};
+const bs=(arr,t)=>{let lo=0,hi=arr.length-1,r=-1;while(lo<=hi){const m=(lo+hi)>>1;if(arr[m]<=t){r=m;lo=m+1}else hi=m-1}return r};
+const COL=["#0b6bcb","#d64545","#2e9e6a","#e0a100","#7c4dff","#00a3b4","#c2185b","#6d4c41","#546e7a","#8bc34a","#ff7043"];
+function wlColor(v){const x=Math.max(0,Math.min(1,v/2500));const stops=[[0,[120,190,235]],[.4,[70,150,220]],[.65,[240,200,60]],[.85,[235,120,50]],[1,[200,40,40]]];
+ for(let i=1;i<stops.length;i++)if(x<=stops[i][0]){const a=stops[i-1],b=stops[i],f=(x-a[0])/(b[0]-a[0]);return "rgb("+a[1].map((c,k)=>Math.round(c+(b[1][k]-c)*f)).join(",")+")"}return "rgb(200,40,40)"}
+// ---------- state at time T
+function tableAt(i,t){const c=D.changes[i];const k=bs(c.map(x=>x.t),t);return k<0?null:c[k]}
+function floodAt(i,t){const f=D.flood[i];const k=bs(f.t,t);return k<0?null:{wl:f.wl[k],rain:f.rain[k],temp:f.temp[k],hum:f.hum[k],gps:f.gps[k],t:f.t[k]}}
+function poweredAt(i,t){if(t<(D.summary[i].first_msg??1e12))return false;return !D.reboots.some(r=>r.n===i&&t>=r.off&&t<r.on)}
+const EVC={cut:'#7a0000',degrade:'#e07b00',boost:'#2e9e6a'};
+function eventsAt(t){const m={};D.linkev.forEach(e=>{if(t>=e.s&&t<e.e){const k=Math.min(e.a,e.b)+'-'+Math.max(e.a,e.b);const r={cut:3,degrade:2,boost:1};if(!m[k]||r[e.k]>r[m[k].k])m[k]=e}});return m}
+function bannedAt(t){const out=[];D.episodes.forEach(e=>{if(t>=e.s&&t<e.e)e.edges.forEach(x=>out.push(x))});return out}
+const same=(a,b)=>a.length===b.length&&a.every((v,k)=>v===b[k]);
+function consistent(i,d,row){ // does node i's belief match its next hop's own table?
+ const nb=row[1];if(nb===d)return true;const tb=tableAt(nb,T);if(!tb)return false;const r=tb.m.find(x=>x[0]===d);if(!r)return false;return same(row[3].slice(1),r[3])}
+// ---------- charts
+function chart(o){const w=o.w||330,h=o.h||120,pl=o.pl??36,pr=6,pt=8,pb=16,xm=o.xmax||S;let ymin=o.ymin,ymax=o.ymax;
+ if(ymin==null||ymax==null){let a=1e18,b=-1e18;o.series.forEach(s=>s.v.forEach(v=>{if(v<a)a=v;if(v>b)b=v}));if(ymin==null)ymin=Math.min(0,a);if(ymax==null)ymax=b<=ymin?ymin+1:b+(b-ymin)*.08}
+ const X=t=>pl+t/xm*(w-pl-pr),Y=v=>pt+(1-(v-ymin)/(ymax-ymin||1))*(h-pt-pb);let g="";
+ (o.bands||[]).forEach(b=>{g+=`<rect x="${X(b[0])}" y="${pt}" width="${Math.max(1,X(Math.min(b[1],xm))-X(b[0]))}" height="${h-pt-pb}" fill="${b[2]||'#cfe4fb'}" opacity=".6"/>`});
+ for(let k=0;k<=3;k++){const v=ymin+(ymax-ymin)*k/3,y=Y(v);g+=`<line x1="${pl}" x2="${w-pr}" y1="${y}" y2="${y}" stroke="#eef1f5"/><text x="${pl-3}" y="${y+3}" text-anchor="end">${Math.abs(v)>=100?Math.round(v):v.toFixed(1)}</text>`}
+ const days=xm/86400;for(let d=0;d<Math.floor(days);d++)if(xm>=86400*1.5)g+=`<text x="${X(d*86400)+2}" y="${h-3}">d${d+1}</text>`;
+ if(xm<86400*1.5)for(let k=0;k<=4;k++)g+=`<text x="${X(xm*k/4)}" y="${h-3}" text-anchor="middle">${Math.round(xm*k/4/60)}m</text>`;
+ o.series.forEach((s,si)=>{let p="",py=null;for(let k=0;k<s.t.length;k++){if(s.t[k]>xm)break;const x=X(s.t[k]).toFixed(1),y=Y(s.v[k]).toFixed(1);
+  if(o.step&&py!==null)p+=`L${x},${py}`;p+=(k?"L":"M")+x+","+y;py=y}
+  g+=`<path d="${p}" fill="none" stroke="${s.c||COL[si%COL.length]}" stroke-width="${o.sw||1.2}"/>`});
+ (o.marks||[]).forEach(m=>{g+=`<line x1="${X(m[0])}" x2="${X(m[0])}" y1="${pt}" y2="${h-pb}" stroke="${m[1]||'#999'}" stroke-dasharray="2 2"/>`});
+ g+=`<line class="cur" x1="0" x2="0" y1="${pt}" y2="${h-pb}" style="display:none"/>`;
+ return `<svg data-chart data-pl="${pl}" data-pw="${w-pl-pr}" data-xmax="${xm}" viewBox="0 0 ${w} ${h}" width="100%">${g}</svg>`}
+function cursors(){document.querySelectorAll("svg[data-chart]").forEach(s=>{const l=s.querySelector(".cur"),xm=+s.dataset.xmax;if(T>xm){l.style.display="none";return}
+ const vb=s.viewBox.baseVal.width,x=+s.dataset.pl+T/xm*+s.dataset.pw;l.setAttribute("x1",x);l.setAttribute("x2",x);l.style.display=""})}
+function gantt(rows,xm,w){w=w||980;const rh=20,pl=96,h=rows.length*rh+18;let g="";
+ rows.forEach((r,i)=>{const y=i*rh+4;g+=`<text x="${pl-6}" y="${y+12}" text-anchor="end">${r.label}</text><line x1="${pl}" x2="${w-6}" y1="${y+rh-3}" y2="${y+rh-3}" stroke="#eef1f5"/>`;
+  r.segs.forEach(s=>{const x=pl+s[0]/xm*(w-pl-6),ww=Math.max(2,(s[1]-s[0])/xm*(w-pl-6));g+=`<rect x="${x}" y="${y}" width="${ww}" height="${rh-7}" rx="2" fill="${s[2]}"><title>${s[3]||""}</title></rect>`})});
+ for(let d=0;d<Math.floor(xm/86400);d++)g+=`<text x="${pl+d*86400/xm*(w-pl-6)+2}" y="${h-3}">d${d+1}</text>`;
+ g+=`<line class="cur" x1="0" x2="0" y1="0" y2="${h-14}" style="display:none"/>`;
+ return `<svg data-chart data-pl="${pl}" data-pw="${w-pl-6}" data-xmax="${xm}" viewBox="0 0 ${w} ${h}" width="100%">${g}</svg>`}
+// ---------- header
+function header(){$("title").textContent="RiverGuard - seeded week preview ("+M.name+")";
+ $("subtitle").textContent=`network ${M.network} | centre ${M.center.lat}, ${M.center.lng} | ${N} nodes, ${D.links.length} links | gateway ${NM(GW)} | ${fmtT(0)} to ${fmtT(S)} | reports ${M.speed}x faster than real (every ${Math.round(M.interval)} s) | seed ${M.seed}`;
+ const c=M.counts,peak=D.summary.reduce((a,b)=>b.wl_max>a.wl_max?b:a),pi=D.summary.indexOf(peak);
+ const cards=[[c.telemetry.toLocaleString(),"telemetry rows"],[c.flood_readings.toLocaleString(),"flood readings"],[c.route_reports.toLocaleString(),"route reports"],[c.route_changes.toLocaleString(),"route-change rows"],[c.blacklists,"blacklist versions"],[D.reboots.length,"power cycles"],[peak.wl_max+" mm","peak water ("+NM(pi)+")"]];
+ $("cards").innerHTML=cards.map(x=>`<div class="stat"><b>${x[0]}</b><span>${x[1]}</span></div>`).join("")}
+function eventStrip(){let h="";D.storms.forEach(s=>h+=`<i style="left:${s[0]/S*100}%;width:${(s[1]-s[0])/S*100}%;background:#9cc8f2" title="storm ${s[2]} mm/h"></i>`);
+ D.episodes.forEach(e=>h+=`<i style="left:${e.s/S*100}%;width:${Math.max(.3,(e.e-e.s)/S*100)}%;background:#d64545;top:7px;height:6px" title="ban ${e.edges.map(x=>NM(x[0])+'-'+NM(x[1]))}"></i>`);
+ D.linkev.forEach(e=>h+=`<i style="left:${e.s/S*100}%;width:${Math.max(.3,(e.e-e.s)/S*100)}%;background:${EVC[e.k]};top:13px;height:3px" title="${e.k} ${NM(e.a)}-${NM(e.b)}"></i>`);
+ D.reboots.forEach(r=>h+=`<i style="left:${r.off/S*100}%;width:.35%;background:#555;top:7px;height:6px" title="${NM(r.n)} power cycle"></i>`);$("ev").innerHTML=h}
+// ---------- map + node panel
+const lats=D.nodes.map(n=>n.lat),lngs=D.nodes.map(n=>n.lng),la0=Math.min(...lats),la1=Math.max(...lats),ln0=Math.min(...lngs),ln1=Math.max(...lngs);
+const kx=Math.cos(M.center.lat*Math.PI/180),sc=Math.min(600/((ln1-ln0)*kx||1),400/((la1-la0)||1));
+const PX=i=>40+((D.nodes[i].lng-ln0)*kx)*sc+((600-((ln1-ln0)*kx)*sc)/2),PY=i=>430-((D.nodes[i].lat-la0)*sc)-((400-(la1-la0)*sc)/2);
+function drawMap(){const evm=eventsAt(T),ban=bannedAt(T).map(e=>[Math.min(...e),Math.max(...e)].join("-"));let used=new Set(),hlSet=new Set();
+ const tb=tableAt(sel,T);if(tb)tb.m.forEach(r=>{const p=r[3];for(let k=0;k<p.length-1;k++){const e=[Math.min(p[k],p[k+1]),Math.max(p[k],p[k+1])].join("-");used.add(e);if(hl===r[0])hlSet.add(e)}});
+ let g="";D.links.forEach(l=>{const k=[Math.min(l.a,l.b),Math.max(l.a,l.b)].join("-");const b=ban.includes(k),u=used.has(k),h=hlSet.has(k),ev=evm[k];
+  g+=`<line x1="${PX(l.a)}" y1="${PY(l.a)}" x2="${PX(l.b)}" y2="${PY(l.b)}" stroke="${h?'#e0a100':b?'#d64545':ev?EVC[ev.k]:u?'#0b6bcb':'#b7c2cf'}" stroke-width="${h?5:ev?3.5:u?3:1.6}" ${b?'stroke-dasharray="6 4"':ev&&ev.k==="cut"?'stroke-dasharray="2 5"':""}><title>${NM(l.a)} - ${NM(l.b)} (${l.d} m)${b?" BLACKLISTED":""}${ev?" radio "+ev.k+" "+ev.db+" dB"+(ev.both?"":" (one direction)"):""}</title></line>`});
+ D.nodes.forEach((n,i)=>{const f=floodAt(i,T),on=poweredAt(i,T),x=PX(i),y=PY(i),fill=on&&f?wlColor(f.wl):"#d5dae0";
+  g+=`<g style="cursor:pointer" onclick="pick(${i})"><circle cx="${x}" cy="${y}" r="${i===sel?19:16}" fill="${fill}" stroke="${on&&f&&!f.gps?'#e0a100':'#ffffff'}" stroke-width="${on&&f&&!f.gps?4:2}"/>${i===sel?`<circle cx="${x}" cy="${y}" r="22" fill="none" stroke="#0b6bcb" stroke-width="2"/>`:""}
+  <text x="${x}" y="${y+4}" text-anchor="middle" style="fill:#111;font-weight:600">${NM(i).slice(5)}</text>${i===GW?`<text x="${x+17}" y="${y-13}" style="fill:#c98a00;font-size:16px">&#9733;</text>`:""}
+  <title>${NM(i)} (${n.role})${on&&f?" water "+f.wl+" mm":" off / not booted"}</title></g>`});$("map").innerHTML=g}
+function pick(i){sel=i;hl=null;renderState();document.querySelectorAll("[data-node]").forEach(e=>e.classList.toggle("sel",+e.dataset.node===i))}
+function nodePanel(){const i=sel,f=floodAt(i,T),tb=tableAt(i,T),on=poweredAt(i,T),s=D.summary[i];
+ $("ntitle").textContent=NM(i)+(i===GW?" (gateway)":"")+" - "+D.nodes[i].role;
+ $("nfacts").innerHTML=`profile <b>${s.profile}</b> | ${on?'<span class="ok">online</span>':'<span class="bad">off / not yet booted</span>'}`+(f?` | water <b>${f.wl} mm</b> | rain ${f.rain} mm/h | ${f.temp} C | ${f.hum}% | GPS ${f.gps?'<span class="ok">fix</span>':'<span class="bad">no fix (0,0)</span>'}`:"");
+ if(!tb){$("rt").innerHTML="<tr><td class='mut'>No route report received yet at this time.</td></tr>";$("rtnote").textContent="";return}
+ let bad=0;const rows=tb.m.map(r=>{const ok=consistent(i,r[0],r);if(!ok)bad++;return `<tr class="${hl===r[0]?'hl':''}" onmouseenter="hl=${r[0]};drawMap();" onmouseleave="hl=null;drawMap()"><td>${NM(r[0])}</td><td>${NM(r[1])}</td><td>${r[2]}</td><td>${r[3].map(NM).map(x=>x.slice(5)).join(" &gt; ")}</td><td>${ok?'<span class="ok">ok</span>':'<span class="pill a">view differs</span>'}</td></tr>`}).join("");
+ $("rt").innerHTML=`<tr><th>dest</th><th>next hop</th><th>hops</th><th>path</th><th>vs next hop</th></tr>`+rows;
+ $("rtnote").textContent=`${tb.m.length} of ${N-1} destinations known (table as of ${fmtT(tb.t)}). "view differs" = the next hop's own table disagrees, because this node learns about its neighbours with a delay. ${bad} of ${tb.m.length} differ now.`}
+// ---------- flood grid
+const UNIT={wl:"mm",rain:"mm/h",temp:"C",hum:"%"};
+function drawFlood(){const m=fmetric,bands=D.storms.map(s=>[s[0],s[1]]);let h="";
+ D.nodes.forEach((n,i)=>{const f=D.flood[i],st=D.summary[i];h+=`<div class="chart ${i===sel?'sel':''}" data-node="${i}" onclick="pick(${i})"><div class="t">${n.id} <span>${st.profile}${i===GW?" | gateway":""}</span></div>${chart({series:[{t:f.t,v:f[m],c:"#0b6bcb"}],bands,ymin:m==="hum"?40:undefined,ymax:m==="hum"?100:(m==="wl"?3000:undefined)})}</div>`});
+ $("fgrid").innerHTML=h;
+ $("fall").innerHTML=chart({w:980,h:230,pl:42,series:D.flood.map((f,i)=>({t:f.t,v:f.wl,c:COL[i%COL.length]})),bands,ymin:0,ymax:3000})+`<div class="legend">${D.nodes.map((n,i)=>`<span><i style="border-color:${COL[i%COL.length]}"></i>${n.id}</span>`).join("")}</div>`}
+function drawQuality(){let h="";D.nodes.forEach((n,i)=>{const L=D.lq[i];if(!L.length){h+=`<div class="chart" data-node="${i}" onclick="pick(${i})"><div class="t">${n.id}</div><div class="mut">no neighbour data</div></div>`;return}
+ const mk=f=>L.map(q=>({t:q.t,v:q[f],c:COL[q.n%COL.length]}));
+ h+=`<div class="chart" data-node="${i}" onclick="pick(${i})"><div class="t">${n.id} <span>${D.nodes[i].role} | ${L.length} neighbours</span></div>
+ <div class="mut" style="font-size:11px">RSSI (dBm)</div>${chart({series:mk("ri"),ymin:-105,ymax:-55,h:105,marks:D.reboots.filter(r=>r.n===i).map(r=>[r.off,"#555"])})}
+ <div class="mut" style="font-size:11px">SNR (dB)</div>${chart({series:mk("sn"),ymin:0,ymax:13,h:105})}
+ <div class="legend" style="margin:2px 0">${L.map(q=>`<span><i style="border-color:${COL[q.n%COL.length]}"></i>${NM(q.n).slice(5)}</span>`).join("")}</div></div>`});$("qgrid").innerHTML=h}
+function drawTraffic(){let h="";D.nodes.forEach((n,i)=>{const s=D.tel[i],tx=[],rx=[],t=[];for(let k=1;k<s.t.length;k++){if(s.up[k]<s.up[k-1]||s.tx[k]<s.tx[k-1])continue;const dt=(s.t[k]-s.t[k-1])/60;if(dt<=0)continue;t.push(s.t[k]);tx.push((s.tx[k]-s.tx[k-1])/dt);rx.push((s.rx[k]-s.rx[k-1])/dt)}
+ h+=`<div class="chart" data-node="${i}" onclick="pick(${i})"><div class="t">${n.id} <span>tx blue, rx green, packets/min</span></div>${chart({series:[{t,v:rx,c:"#2e9e6a"},{t,v:tx,c:"#0b6bcb"}],ymin:0,marks:D.reboots.filter(r=>r.n===i).map(r=>[r.off,"#555"])})}</div>`});$("tgrid").innerHTML=h}
+function drawRouting(){
+ $("learn").innerHTML=chart({w:980,h:200,pl:36,xmax:5400,ymin:0,ymax:N,step:true,series:D.changes.map((c,i)=>{const t=[],v=[];c.forEach(x=>{if(x.t<=5400){t.push(x.t);v.push(x.m.length)}});return {t,v,c:COL[i%COL.length],sw:1.6}})})+`<div class="legend">${D.nodes.map((n,i)=>`<span><i style="border-color:${COL[i%COL.length]}"></i>${n.id}</span>`).join("")}</div>`;
+ const B=6*3600,nb=Math.ceil(S/B);let hm="<table class='mx'><tr><th></th>"+Array.from({length:nb},(_,k)=>`<th>${k%4===0?"d"+(k/4+1):""}</th>`).join("")+"</tr>";
+ D.nodes.forEach((n,i)=>{const cnt=Array(nb).fill(0);D.changes[i].forEach(c=>{if(c.k)cnt[Math.min(nb-1,Math.floor(c.t/B))]++});
+  hm+=`<tr><th>${n.id}</th>`+cnt.map((v,k)=>`<td title="${n.id}: ${v} changes, ${fmtT(k*B)}" style="background:rgba(11,107,203,${Math.min(.95,v/12)});color:${v>6?'#fff':'#333'}">${v||""}</td>`).join("")+"</tr>"});$("heat").innerHTML=hm+"</table>"}
+function drawMatrix(){let h="<tr><th>from \\ to</th>"+D.nodes.map(n=>`<th>${n.id.slice(5)}</th>`).join("")+"</tr>";
+ D.nodes.forEach((n,i)=>{const tb=tableAt(i,T);h+=`<tr onclick="pick(${i})" style="cursor:pointer"><th>${n.id}</th>`;
+  D.nodes.forEach((m,d)=>{if(d===i){h+="<td style='background:#eef2f6'></td>";return}const r=tb&&tb.m.find(x=>x[0]===d);if(!r){h+="<td class='mut'>-</td>";return}
+   const ok=consistent(i,d,r);h+=`<td style="background:${ok?(r[2]===1?'#e3f6ec':'#fff'):'#fff3d6'}" title="${n.id} to ${m.id}: ${r[3].map(NM).join(' > ')}">${NM(r[1]).slice(5)}</td>`});h+="</tr>"});$("mx").innerHTML=h}
+function drawLog(){const nsel=$("lnode").value,k=$("lkind").value;let rows=[];D.changes.forEach((cs,i)=>{if(nsel!==""&&+nsel!==i)return;cs.forEach(c=>{if(k!==""&&c.k!==+k)return;rows.push([c.t,i,c])})});rows.sort((a,b)=>a[0]-b[0]);
+ $("lcount").textContent=rows.length+" rows (showing the first 400)";const P=p=>p.map(x=>NM(x).slice(5)).join(">");
+ $("log").innerHTML="<tr><th>time</th><th>node</th><th>kind</th><th>what changed</th></tr>"+rows.slice(0,400).map(([t,i,c])=>{
+  const parts=[];if(c.a.length)parts.push("<span class='ok'>+ "+c.a.map(NM).map(x=>x.slice(5)).join(", ")+"</span>");if(c.r.length)parts.push("<span class='bad'>- "+c.r.map(NM).map(x=>x.slice(5)).join(", ")+"</span>");
+  c.x.forEach(x=>parts.push(`~ ${NM(x[0]).slice(5)}: ${P(x[1])} &rarr; ${P(x[2])}`));return `<tr><td>${fmtT(t)}</td><td>${NM(i)}</td><td><span class="pill ${c.k?'':'g'}">${c.k?'change':'baseline ('+c.m.length+' routes)'}</span></td><td>${parts.join(" &nbsp; ")}</td></tr>`}).join("")}
+function drawEvents(){const same2=(l,a,b)=>(l.a===a&&l.b===b)||(l.a===b&&l.b===a);
+ const rows=D.links.map(l=>({label:NM(l.a).slice(5)+" - "+NM(l.b).slice(5),segs:D.episodes.filter(e=>e.edges.some(x=>same2(l,x[0],x[1]))).map(e=>[e.s,e.e,"#d64545","blacklisted: "+e.reason+" ("+dur(e.e-e.s)+")"]).concat(D.linkev.filter(e=>same2(l,e.a,e.b)).map(e=>[e.s,e.e,EVC[e.k],"radio "+e.k+" "+e.db+" dB"+(e.both?"":" one direction")+" ("+dur(e.e-e.s)+")"]))}));$("bans").innerHTML=gantt(rows,S);
+ const gr=D.nodes.map((n,i)=>{const segs=[];const s0=D.summary[i].first_msg||0;if(s0>0)segs.push([0,s0,"#d5dae0","not reporting yet"]);D.reboots.filter(r=>r.n===i).forEach(r=>segs.push([r.off,r.on,"#8e99a6","power off"]));D.gps[i].forEach(g=>segs.push([g[0],Math.max(g[1],g[0]+120),"#e0a100","no GPS fix "+dur(g[1]-g[0])]));return {label:n.id,segs}});$("gpsg").innerHTML=gantt(gr,S);
+ $("lksel").innerHTML=D.links.map((l,k)=>`<option value="${k}">${NM(l.a)} - ${NM(l.b)} (${l.d} m)</option>`).join("");drawLinkQ();
+ $("bltab").innerHTML="<tr><th>seq</th><th>time</th><th>state</th><th>edges</th><th>reason</th></tr>"+D.blacklists.map(b=>`<tr><td>${b.seq}</td><td>${fmtT(b.t)}</td><td><span class="pill ${b.active?'r':'g'}">${b.active?'active':'cleared'}</span></td><td>${b.edges.map(e=>NM(e[0]).slice(5)+"-"+NM(e[1]).slice(5)).join(", ")||"none"}</td><td>${b.reason}</td></tr>`).join("")}
+function drawLinkQ(){const k=+$("lksel").value,l=D.links[k];$("lkchart").innerHTML=chart({w:980,h:200,pl:42,series:[{t:D.linkq.t,v:D.linkq.v[k],c:"#0b6bcb"}],ymin:-140,ymax:-55,bands:D.episodes.filter(e=>e.edges.some(x=>(x[0]===l.a&&x[1]===l.b)||(x[0]===l.b&&x[1]===l.a))).map(e=>[e.s,e.e,"#f6c9c9"]).concat(D.linkev.filter(e=>(e.a===l.a&&e.b===l.b)||(e.a===l.b&&e.b===l.a)).map(e=>[e.s,e.e,e.k==="boost"?"#cdebd9":e.k==="cut"?"#e3b5b5":"#fde0b8"]))});cursors()}
+function drawSummary(){$("sumtab").innerHTML="<tr><th>node</th><th>role</th><th>profile</th><th>booted</th><th>first report in DB</th><th>GPS fix after</th><th>full table after</th><th>route changes</th><th>power cycles</th><th>no-fix time</th><th>water min/avg/max (mm)</th><th>peak at</th><th>rain total (mm)</th><th>messages</th></tr>"+
+ D.nodes.map((n,i)=>{const s=D.summary[i];return `<tr onclick="pick(${i})" style="cursor:pointer"><td>${n.id}${i===GW?" &#9733;":""}</td><td>${n.role}</td><td>${s.profile}</td><td>+${dur(s.boot)}</td><td>+${s.first_msg==null?"-":dur(s.first_msg)}</td><td>+${s.first_fix==null?"-":dur(s.first_fix)}</td><td>${s.full_table==null?"-":"+"+dur(s.full_table)}</td><td>${s.changes}</td><td>${s.reboots}</td><td>${s.nofix_min} min</td><td>${s.wl_min} / ${s.wl_avg} / ${s.wl_max}</td><td>${fmtT(s.wl_peak_t)}</td><td>${s.rain_mm}</td><td>${s.msgs.toLocaleString()}</td></tr>`}).join("");
+ $("storms").innerHTML=D.storms.slice().sort((a,b)=>a[0]-b[0]).map(s=>`${fmtT(s[0])} for ${dur(s[1]-s[0])}, up to ${s[2]} mm/h`).join("<br>")}
+// ---------- wiring
+const TABS=[["s-map","Map and routes"],["s-flood","Flood data"],["s-net","Link quality and traffic"],["s-route","Routing and learning"],["s-ev","Blacklist, power, GPS"],["s-sum","Summary"]];
+function tab(id){document.querySelectorAll("section").forEach(s=>s.classList.toggle("on",s.id===id));document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===id));cursors()}
+function renderState(){$("clock").textContent=fmtT(T);$("slider").value=T;drawMap();nodePanel();drawMatrix();cursors()}
+function init(){header();eventStrip();$("slider").max=S;$("slider").value=T;
+ $("tabs").innerHTML=TABS.map(t=>`<button data-t="${t[0]}" onclick="tab('${t[0]}')">${t[1]}</button>`).join("");
+ $("lnode").innerHTML="<option value=''>all</option>"+D.nodes.map((n,i)=>`<option value="${i}">${n.id}</option>`).join("");
+ $("lnode").onchange=$("lkind").onchange=drawLog;$("lksel").onchange=drawLinkQ;$("fmetric").onchange=e=>{fmetric=e.target.value;drawFlood();cursors()};
+ drawFlood();drawQuality();drawTraffic();drawRouting();drawLog();drawEvents();drawSummary();
+ $("slider").oninput=e=>{T=+e.target.value;renderState()};
+ let timer=null;$("play").onclick=()=>{if(timer){clearInterval(timer);timer=null;$("play").classList.remove("on");$("play").textContent="Play";return}
+  if(T>=S)T=0;$("play").classList.add("on");$("play").textContent="Pause";timer=setInterval(()=>{T=Math.min(S,T+ +$("spd").value/10);renderState();if(T>=S)$("play").click()},100)};
+ renderState();tab("s-map")}
+init();
+</script></body></html>

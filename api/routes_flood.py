@@ -49,6 +49,7 @@ def _latest_row(node, now):
     wl = _number(flood.get("wl_mm"))
     row = {
         "node_id": node["node_id"],
+        "gps_fix": flood.get("gps_fix"),
         "lat": location.get("lat"),
         "lng": location.get("lng"),
         "wl_mm": wl,

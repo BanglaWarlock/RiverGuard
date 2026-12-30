@@ -1,73 +1,96 @@
 """
-RiverGuard Tools CLI
+RiverGuard tools.
+
+  generate               new random scenario (12 nodes around the demo centre) -> data/scenario.json
+  seed-db                write a week of seeded history into MongoDB
+  preview                self-contained HTML report of the seeded week (no database needed)
+  simulate               cold-start every node and publish live MQTT messages
+  clear-db --mode seeded | all
 """
-
 import argparse
-from db_clearer.db_clear import run_clear
-from db_seeder.preview import build_preview_html
-from db_seeder.scenario_builder import load_scenario
-from db_seeder.seed_db import seed_database
-from simulator.simulator import run_simulator
+import datetime
+import sys
+
+import settings
 
 
-def print_matrix():
-    sc = load_scenario()
-    gw = sc.get("gateway", "NODE-X")
-    print(f"\n=== Cluster: {sc['cluster_name']} | LoRa->MQTT Gateway: {gw} ===")
-    print(f"Center: {sc['center']['lat']}, {sc['center']['lng']} | Nodes: {len(sc['nodes'])}\n")
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="riverguard-tools", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
 
-    print("--- Pairwise Link Quality Matrix ---")
-    print(f"{'Node A':<10} {'Node B':<10} {'A->B RSSI':>10} {'A->B Cost':>10} {'B->A RSSI':>10} {'B->A Cost':>10}")
-    for l in sc["links"]:
-        print(
-            f"{l['a']:<10} {l['b']:<10} "
-            f"{l['ab']['rssi']:>9.1f}dB {l['ab']['cost']:>10.1f} "
-            f"{l['ba']['rssi']:>9.1f}dB {l['ba']['cost']:>10.1f}"
-        )
+    g = sub.add_parser("generate", help="create a new scenario")
+    g.add_argument("--seed", type=int, help="fixed seed for a repeatable scenario")
 
-    decisions = sc.get("routing_decisions", {})
-    print(f"\n--- Sensor Uplink Paths to Gateway ({gw} -> MQTT) ---")
-    for u in decisions.get("gateway_uplinks", []):
-        print(f"  {u['node']:<8} -> {gw}: {u['reason']}")
+    s = sub.add_parser("seed-db", help="seed MongoDB")
+    s.add_argument("--days", type=float, default=7)
+    s.add_argument("--speed", type=float, default=2.0, help="report rate relative to real (default 2 = every 2.5 min)")
+    s.add_argument("--regenerate", action="store_true", help="make a new scenario first")
+    s.add_argument("--no-clear", action="store_true", help="do not clear previous seeded data first; refuse if it exists")
+    s.add_argument("--seed", type=int)
 
-    print("\n--- Multi-Hop Detours Over Weak Direct Links ---")
-    for d in decisions.get("detours", []):
-        print(f"  {d['source']} -> {d['destination']}: {d['reason']}")
-    print()
+    p = sub.add_parser("preview", help="write the HTML preview")
+    p.add_argument("--days", type=float, default=7)
+    p.add_argument("--speed", type=float, default=2.0)
+    p.add_argument("--regenerate", action="store_true")
+    p.add_argument("--out", default=settings.PREVIEW_FILE)
 
+    m = sub.add_parser("simulate", help="live MQTT simulator")
+    m.add_argument("--rate", type=float, default=10.0, help="reports per node relative to real (default 10 = every 30 s)")
+    m.add_argument("--round", type=float, default=3.0, help="seconds between mesh rounds (default 3)")
+    m.add_argument("--network", default=settings.SEED_NETWORK)
+    m.add_argument("--legacy-topic", action="store_true", help="also publish blacklists on mesh/control/blacklist")
+    m.add_argument("--no-link-events", dest="link_events", action="store_false", help="no cuts / fades / improvements of radio links")
+    m.add_argument("--no-faults", action="store_true", help="never publish blacklist changes")
+    m.add_argument("--skip", type=float, default=0.04, help="chance a node does nothing at a scheduled report")
+    m.add_argument("--stale", type=float, default=0.06, help="chance a message is held back and sent after the next one")
+    m.add_argument("--reboots", type=float, default=0.0008, help="chance per node per round of a power cycle")
+    m.add_argument("--duration", type=float, help="stop after N seconds")
+    m.add_argument("--seed", type=int)
 
-def main():
-    parser = argparse.ArgumentParser(prog="riverguard-tools")
-    sub = parser.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("clear-db", help="remove data")
+    c.add_argument("--mode", choices=["seeded", "all"], required=True)
+    c.add_argument("--flagged-only", action="store_true", help="seeded mode: only nodes with is_seeded (ignore scenario.json ids)")
+    c.add_argument("--keep-collections", action="store_true", help="all mode: only empty the RiverGuard collections instead of dropping everything")
+    c.add_argument("--no-mqtt", action="store_true", help="do not touch retained broker topics")
 
-    p_seed = sub.add_parser("seed-db")
-    p_seed.add_argument("--days", type=int, default=7)
-    p_seed.add_argument("--interval-min", type=int, default=5)
-
-    p_clear = sub.add_parser("clear-db")
-    p_clear.add_argument("--mode", choices=["seeded", "all"], default="seeded")
-
-    p_sim = sub.add_parser("simulate")
-    p_sim.add_argument("--rate", type=float, default=3.0)
-
-    sub.add_parser("matrix")
-    sub.add_parser("preview")
-
-    args = parser.parse_args()
-
-    if args.cmd == "seed-db":
-        seed_database(days=args.days, interval_min=args.interval_min)
-    elif args.cmd == "clear-db":
-        run_clear(mode=args.mode)
-    elif args.cmd == "simulate":
-        run_simulator(interval_sec=args.rate)
-    elif args.cmd == "matrix":
-        print_matrix()
-    elif args.cmd == "preview":
-        sc = load_scenario()
-        path = build_preview_html(sc)
-        print(f"[preview] Generated {path}")
+    a = ap.parse_args(argv)
+    if a.cmd == "generate":
+        from engine.scenario import generate_scenario
+        from db_seeder.seed_db import save_scenario
+        sc = generate_scenario(seed=a.seed)
+        save_scenario(sc)
+        print(f"[generate] {len(sc['nodes'])} nodes, {len(sc['links'])} links, gateway {sc['gateway']}, seed {sc['seed']}")
+    elif a.cmd == "seed-db":
+        from db_seeder.seed_db import seed_database
+        ds = seed_database(days=a.days, speed=a.speed, regenerate=a.regenerate, seed=a.seed, clear_first=not a.no_clear)
+        try:                                    # the preview of exactly this seed, ready in data/
+            from db_seeder.preview import write_preview
+            write_preview(ds, settings.PREVIEW_FILE)
+        except Exception as e:                  # never fail a finished seed over the HTML
+            print(f"[seed-db] preview not written ({e})")
+    elif a.cmd == "preview":
+        from db_seeder.seed_db import load_or_create_scenario
+        from db_seeder.dataset import build_dataset
+        from db_seeder.preview import write_preview
+        sc = load_or_create_scenario(regenerate=a.regenerate)
+        ls = sc.get("last_seed")
+        end = datetime.datetime.fromisoformat(ls["end"]) if ls and not a.regenerate else \
+            datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+        days = ls["days"] if ls and not a.regenerate else a.days
+        speed = ls["speed"] if ls and not a.regenerate else a.speed
+        ds = build_dataset(sc, end - datetime.timedelta(days=days), days=days, speed=speed)
+        write_preview(ds, a.out)
+    elif a.cmd == "simulate":
+        from simulator.simulator import run_simulator
+        run_simulator(a)
+    elif a.cmd == "clear-db":
+        from db_clearer.db_clear import clear_seeded, clear_all
+        if a.mode == "seeded":
+            clear_seeded(flagged_only=a.flagged_only, mqtt_clear=not a.no_mqtt)
+        else:
+            clear_all(mqtt_clear=not a.no_mqtt, keep_collections=a.keep_collections)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

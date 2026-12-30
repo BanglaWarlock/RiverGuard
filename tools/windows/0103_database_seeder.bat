@@ -1,6 +1,11 @@
 @echo off
+REM RiverGuard - seed a week of mesh, flood and routing history into MongoDB.
+REM Extra options pass through, for example:
+REM   0103_database_seeder.bat --regenerate     new random scenario first
+REM   0103_database_seeder.bat --days 3 --speed 4
+REM Closes by itself when everything worked. Pauses only when there is an error.
 setlocal
-set CORE_DIR=%~dp0..\core
+set "CORE_DIR=%~dp0..\core"
 
 docker network inspect riverguard-docker-network >nul 2>&1
 if errorlevel 1 (
@@ -34,12 +39,17 @@ docker run --rm ^
     -e MQTT_BROKER=riverguard-eclipse ^
     -e MQTT_PORT=1883 ^
     -v "%CORE_DIR%\data:/app/data" ^
-    riverguard-tools seed-db --days 7 --interval-min 5
+    riverguard-tools seed-db --days 7 --speed 2 %*
+set "RC=%errorlevel%"
 
 if "%PARSER_WAS_RUNNING%"=="1" (
     echo [seed-db] Restarting riverguard-parser...
     docker start riverguard-parser >nul
-    pause
 )
 
+if not "%RC%"=="0" (
+    echo [seed-db] FAILED with exit code %RC% - see the output above. If nodes already exist, run 0101_clear_seeded.bat first.
+    pause
+    exit /b %RC%
+)
 exit /b 0

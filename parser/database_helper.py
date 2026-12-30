@@ -293,6 +293,7 @@ def update_node_flood(node_id, payload, now):
     A reading WITHOUT a fix never erases the last known location.
     True if live state advanced."""
     seq = _as_int(payload.get("sequence"))
+    gps = _valid_gps(payload.get("lat"), payload.get("lng"))
     set_fields = {
         "last_seen": now,
         "flood": {
@@ -301,10 +302,10 @@ def update_node_flood(node_id, payload, now):
             "rain_mmph": _as_num(payload.get("rain_mmph")),
             "temp_c": _as_num(payload.get("temp_c")),
             "hum_pct": _as_num(payload.get("hum_pct")),
+            "gps_fix": gps is not None,   # False = no fix; location is the last known one
             "at": now,
         },
     }
-    gps = _valid_gps(payload.get("lat"), payload.get("lng"))
     if gps is not None:
         set_fields["location"] = {"lat": gps[0], "lng": gps[1], "at": now}
     advanced, _ = _advance_node(node_id, "flood.sequence", seq, set_fields, now,

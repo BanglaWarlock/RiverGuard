@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# RiverGuard - seed 7 days of historical mesh data into MongoDB.
+# RiverGuard - seed a week of mesh, flood and routing history into MongoDB.
+# Extra options pass through, for example:
+#   ./0103_database_seeder.sh --regenerate        new random scenario first
+#   ./0103_database_seeder.sh --days 3 --speed 4
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CORE_DIR="$(cd "$SCRIPT_DIR/../core" && pwd)"
 
@@ -30,7 +33,7 @@ docker run --rm \
     -e MQTT_BROKER=riverguard-eclipse \
     -e MQTT_PORT=1883 \
     -v "$CORE_DIR/data:/app/data" \
-    riverguard-tools seed-db --days 7 --interval-min 5
+    riverguard-tools seed-db --days 7 --speed 2 "$@"
 EXIT_CODE=$?
 
 if [[ "$PARSER_WAS_RUNNING" -eq 1 ]]; then
@@ -38,4 +41,7 @@ if [[ "$PARSER_WAS_RUNNING" -eq 1 ]]; then
     docker start riverguard-parser >/dev/null
 fi
 
+if [[ "$EXIT_CODE" -ne 0 ]]; then
+    echo "[seed-db] FAILED with exit code $EXIT_CODE - see the output above. If nodes already exist, run ./0101_clear_seeded.sh first."
+fi
 exit $EXIT_CODE

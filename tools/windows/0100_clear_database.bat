@@ -1,11 +1,14 @@
 @echo off
+REM RiverGuard - DROP every collection in the database (the parser is stopped meanwhile).
+REM The parser or the seeder re-creates them as time-series collections.
+REM   0100_clear_database.bat --keep-collections   only empty the RiverGuard collections
+REM Closes by itself when everything worked. Pauses only when there is an error.
 setlocal
-set CORE_DIR=%~dp0..\core
+set "CORE_DIR=%~dp0..\core"
 
 set /p CONFIRM=This will wipe the ENTIRE RiverGuard database. Type 'yes' to confirm: 
 if /i not "%CONFIRM%"=="yes" (
     echo Cancelled.
-    pause
     exit /b 0
 )
 
@@ -41,11 +44,17 @@ docker run --rm ^
     -e MQTT_BROKER=riverguard-eclipse ^
     -e MQTT_PORT=1883 ^
     -v "%CORE_DIR%\data:/app/data" ^
-    riverguard-tools clear-db --mode all
+    riverguard-tools clear-db --mode all %*
+set "RC=%errorlevel%"
 
 if "%PARSER_WAS_RUNNING%"=="1" (
-    echo [clear-all] Restarting riverguard-parser ^(indexes recreated^)...
+    echo [clear-all] Restarting riverguard-parser...
     docker start riverguard-parser >nul
 )
 
+if not "%RC%"=="0" (
+    echo [clear-all] FAILED with exit code %RC% - see the output above.
+    pause
+    exit /b %RC%
+)
 exit /b 0

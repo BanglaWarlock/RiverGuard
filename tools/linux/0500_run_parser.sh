@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # RiverGuard - parser container standalone (debugging; compose is the normal mode).
+# Already running? Stop it first with ./0502_stop_parser.sh.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PARSER_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)/parser"
 
@@ -16,7 +17,7 @@ if ! docker ps --filter "name=^riverguard-eclipse$" --filter "status=running" --
 fi
 
 if docker ps --filter "name=^riverguard-parser$" --filter "status=running" --format "{{.Names}}" | grep -qx "riverguard-parser"; then
-    echo "[parser] riverguard-parser is already running. Stop it first."
+    echo "[parser] riverguard-parser is already running. Stop it first with ./0502_stop_parser.sh."
     exit 1
 fi
 

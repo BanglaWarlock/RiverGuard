@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# RiverGuard - clear seeded data from RiverGuard database.
+# RiverGuard - remove ONLY seeded data (nodes flagged is_seeded, their history, the seed network's blacklists).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CORE_DIR="$(cd "$SCRIPT_DIR/../core" && pwd)"
 
@@ -30,7 +30,7 @@ docker run --rm \
     -e MQTT_BROKER=riverguard-eclipse \
     -e MQTT_PORT=1883 \
     -v "$CORE_DIR/data:/app/data" \
-    riverguard-tools clear-db --mode seeded
+    riverguard-tools clear-db --mode seeded "$@"
 EXIT_CODE=$?
 
 if [[ "$PARSER_WAS_RUNNING" -eq 1 ]]; then
@@ -38,4 +38,7 @@ if [[ "$PARSER_WAS_RUNNING" -eq 1 ]]; then
     docker start riverguard-parser >/dev/null
 fi
 
+if [[ "$EXIT_CODE" -ne 0 ]]; then
+    echo "[clear-seeded] FAILED with exit code $EXIT_CODE - see the output above."
+fi
 exit $EXIT_CODE

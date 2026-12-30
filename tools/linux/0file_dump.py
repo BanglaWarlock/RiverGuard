@@ -4,8 +4,8 @@ import os
 root_dir = "."
 
 # Folders and file extensions/names to exclude
-exclude_dirs = {"__pycache__", "web", "stress", "core", "linux"}
-exclude_files = {"style.css"}  # Add files you want to skip reading/showing
+exclude_dirs = {"__pycache__", "web", "stress", "core", "linux", "windows"}
+exclude_files = {"style.css", ".env", ".env.docker"}  # secrets and files you do not want to show
 excluded_extensions = {".json", ".html"}  # Extensions to not read content from
 
 for current_root, dirs, files in os.walk(root_dir):

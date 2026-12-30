@@ -1,5 +1,6 @@
 @echo off
 REM RiverGuard - parser container standalone (debugging; compose is the normal mode).
+REM Already running? Stop it first with 0502_stop_parser.bat.
 set PARSER_DIR=%~dp0..\..\parser
 
 docker network create riverguard-docker-network 2>nul
@@ -20,7 +21,7 @@ if errorlevel 1 (
 
 docker ps --filter "name=riverguard-parser" --filter "status=running" --format "{{.Names}}" | find "riverguard-parser" >nul
 if not errorlevel 1 (
-    echo [parser] riverguard-parser is already running. Stop it first.
+    echo [parser] riverguard-parser is already running. Stop it first with 0502_stop_parser.bat.
     pause
     exit /b 1
 )

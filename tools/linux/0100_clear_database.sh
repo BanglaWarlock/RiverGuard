@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# RiverGuard - wipe the ENTIRE RiverGuard database.
+# RiverGuard - DROP every collection in the database (the parser is stopped meanwhile).
+# The parser or the seeder re-creates them as time-series collections.
+#   ./0100_clear_database.sh --keep-collections   only empty the RiverGuard collections
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CORE_DIR="$(cd "$SCRIPT_DIR/../core" && pwd)"
 
@@ -36,12 +38,15 @@ docker run --rm \
     -e MQTT_BROKER=riverguard-eclipse \
     -e MQTT_PORT=1883 \
     -v "$CORE_DIR/data:/app/data" \
-    riverguard-tools clear-db --mode all
+    riverguard-tools clear-db --mode all "$@"
 EXIT_CODE=$?
 
 if [[ "$PARSER_WAS_RUNNING" -eq 1 ]]; then
-    echo "[clear-all] Restarting riverguard-parser (indexes recreated)..."
+    echo "[clear-all] Restarting riverguard-parser..."
     docker start riverguard-parser >/dev/null
 fi
 
+if [[ "$EXIT_CODE" -ne 0 ]]; then
+    echo "[clear-all] FAILED with exit code $EXIT_CODE - see the output above."
+fi
 exit $EXIT_CODE
