@@ -5,3 +5,4 @@ logs/
 0file_dump.py
 .env.docker
 web/0file_dump.py
+web/maps

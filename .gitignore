@@ -27,3 +27,5 @@ parser/logs/
 api/logs/
 tools/core/data/*
 repomix-output.xml
+*.pmtiles
+*.pmtiles.new
