@@ -66,3 +66,18 @@ services:
       - mongo
       - redis
     networks: [riverguard]
+
+  reporter:
+    build: ./reporter
+    container_name: riverguard-reporter
+    restart: unless-stopped
+    env_file: reporter/.env.docker
+    environment:
+      DB_URI: mongodb://mongo:27017     # overrides host.docker.internal, which fails on Linux
+      STATE_DIR: /app/state
+      TZ: Asia/Kuching
+    volumes:
+      - ./reporter/state:/app/state     # remembers the last reported day, so keep it
+    depends_on:
+      - mongo
+    networks: [riverguard]

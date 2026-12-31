@@ -1,6 +1,6 @@
-__pycache__/
-*.pyc
 .env
 .env.docker
-state/
-0file_dump.py
+state
+__pycache__
+test_reporter.py
+*.log
