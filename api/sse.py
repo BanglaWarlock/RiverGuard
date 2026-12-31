@@ -34,6 +34,7 @@ from redis.exceptions import RedisError
 import config
 import connections
 import logger
+import web_build
 
 router = APIRouter(tags=["live"])
 
@@ -98,6 +99,7 @@ async def event_generator(request, node_ids=frozenset(), events=frozenset()):
     client = pubsub = None
     was_down = False
     yield ": connected\n\n"      # lets browsers and proxies see the stream is open straight away
+    yield "data: " + json.dumps({"node_id": None, "data": {"event": "hello", "build": web_build.current()}, "channel": "api"}) + "\n\n"
     last_keepalive = time.monotonic()
 
     try:

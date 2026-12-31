@@ -32,6 +32,7 @@ import routes_nodes
 import routes_topology
 import sse
 import state
+import routes_radio
 
 
 @asynccontextmanager
@@ -92,11 +93,24 @@ app.include_router(routes_flood.router)
 app.include_router(routes_history.router)
 app.include_router(routes_blacklist.router)
 app.include_router(sse.router)
+app.include_router(routes_radio.router)
 
-# Website LAST: GET / serves web/index.html. Mounted only if the
-# folder exists - a missing website must not stop the API.
+# # Website LAST: GET / serves web/index.html. Mounted only if the
+# # folder exists - a missing website must not stop the API.
+# if os.path.isdir(config.WEB_DIR):
+#     app.mount("/", StaticFiles(directory=config.WEB_DIR, html=True), name="web")
+    
+class NoCacheStaticFiles(StaticFiles):
+        """Browsers always revalidate the website files (ETag makes that a cheap 304), so a new deployment
+        is picked up on the next load without version numbers in file names."""
+        async def get_response(self, path, scope):
+            response = await super().get_response(path, scope)
+            response.headers["Cache-Control"] = "no-cache"
+            return response
+
 if os.path.isdir(config.WEB_DIR):
-    app.mount("/", StaticFiles(directory=config.WEB_DIR, html=True), name="web")
-
+    app.mount("/", NoCacheStaticFiles(directory=config.WEB_DIR, html=True), name="web")
+        
+        
 if __name__ == "__main__":
     uvicorn.run(app, host=config.API_HOST, port=config.API_PORT)

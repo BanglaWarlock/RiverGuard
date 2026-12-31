@@ -1,164 +1,70 @@
-const SIDEBAR_WIDTH_KEY = "rg_sidebar_width";
+// Entry point: wires the views together. Nothing else in the app knows about the page layout.
+import { state, on } from "./core/store.js";
+import { load } from "./core/data.js";
+import { connect } from "./core/live.js";
+import { register, start, navigate } from "./core/router.js";
+import { mountDrawer } from "./components/drawer.js";
+import { h } from "./components/dom.js";
+import { openHelp } from "./components/help.js";
+import overview from "./views/overview.js";
+import map from "./views/map.js";
+import stream from "./views/stream.js";
+import topology from "./views/topology.js";
+import network from "./views/radio.js";
+import flood from "./views/flood.js";
+import routing from "./views/routing.js";
+import { refreshTrace } from "./core/trace.js";
+import { fmtClock } from "./core/time.js";
 
-function switchTab(name) {
-    document.querySelectorAll(".tab").forEach(t =>
-        t.classList.toggle("active", t.dataset.tab === name));
-    document.querySelectorAll(".tab-panel").forEach(p =>
-        p.classList.toggle("active", p.id === `tab-${name}`));
-    if (name === "map" && typeof mapObj !== "undefined" && mapObj) {
-        setTimeout(() => {
-            mapObj.invalidateSize();
-            mapRender(false);
-        }, 50);
-    }
-    if (name === "network") graphRender();
-    if (name === "flood") renderFloodList();
+const $ = id => document.getElementById(id);
+
+// theme
+document.documentElement.dataset.theme = localStorage.getItem("rg_theme") || "light";
+$("help-btn").onclick = openHelp;
+$("theme-btn").onclick = () => {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  localStorage.setItem("rg_theme", next);
+};
+$("refresh-btn").onclick = () => load();
+
+// views
+register("overview", overview, $("view-overview"));
+register("map", map, $("view-map"));
+register("topology", topology, $("view-topology"));
+register("flood", flood, $("view-flood"));
+register("network", network, $("view-network"));
+register("routing", routing, $("view-routing"));
+register("stream", stream, $("view-stream"));
+document.querySelectorAll("[data-view]").forEach(b => (b.onclick = () => navigate(b.dataset.view)));
+mountDrawer($("drawer"));
+
+// status line + banners
+function paintStatus() {
+  $("live-status").replaceChildren(h("span", { class: "dot " + (state.live ? "live" : "") }),
+    state.live ? "Live" : "Reconnecting…", state.loadedAt ? ` · updated ${fmtClock(state.loadedAt)}` : "");
+  const banner = $("banner");
+  if (state.error) { banner.hidden = false; banner.className = "banner error"; banner.textContent = state.error + " Retrying…"; }
+  else if (!banner.dataset.build) banner.hidden = true;
 }
+["live", "loaded"].forEach(t => on(t, paintStatus));
+on("nodes", refreshTrace);
 
-function setSideTab(name) {
-    sideTab = name;
-    document.querySelectorAll(".side-tab").forEach(s =>
-        s.classList.toggle("active", s.dataset.side === name));
-    setDrawerOpen(true);
-    renderSideCard();
-}
+// A new web build was deployed while this page was open: offer a reload, never force one.
+on("newbuild", () => {
+  const banner = $("banner");
+  banner.dataset.build = "1";
+  banner.hidden = false;
+  banner.className = "banner info";
+  banner.replaceChildren("A new version of the dashboard is available. ",
+    h("button", { type: "button", class: "btn small", onclick: () => location.reload() }, "Reload"),
+    h("button", { type: "button", class: "btn small ghost", onclick: () => { banner.hidden = true; } }, "Later"));
+});
 
-function syncIslandSelects() {
-    const groups = islands();
-    const optsHtml = `<option value="all">All Islands (${groups.length})</option>` +
-        groups.map(g => `<option value="${g.id}">${g.label}</option>`).join("");
-
-    document.querySelectorAll(".island-select").forEach(sel => {
-        sel.innerHTML = optsHtml;
-        sel.value = groups.some(g => g.id === selectedIslandId) ? selectedIslandId : "all";
-    });
-}
-
-function initSidebarResizer() {
-    const card = document.getElementById("side-card");
-    const resizer = document.getElementById("side-resizer");
-    if (!card || !resizer) return;
-
-    const savedW = parseInt(localStorage.getItem(SIDEBAR_WIDTH_KEY) || "380", 10);
-    if (isFinite(savedW) && savedW >= 300 && savedW <= 760) {
-        card.style.width = savedW + "px";
-    }
-
-    resizer.addEventListener("mousedown", ev => {
-        ev.preventDefault();
-        const startX = ev.clientX;
-        const startW = card.getBoundingClientRect().width;
-        card.classList.add("resizing");
-        document.body.style.userSelect = "none";
-        document.body.style.cursor = "ew-resize";
-
-        const onMove = e2 => {
-            const maxW = Math.min(760, Math.max(340, window.innerWidth - 260));
-            const nextW = Math.min(maxW, Math.max(300, Math.round(startW + (startX - e2.clientX))));
-            card.style.width = nextW + "px";
-        };
-
-        const onUp = () => {
-            window.removeEventListener("mousemove", onMove);
-            window.removeEventListener("mouseup", onUp);
-            card.classList.remove("resizing");
-            document.body.style.userSelect = "";
-            document.body.style.cursor = "";
-            const finalW = Math.round(card.getBoundingClientRect().width);
-            if (finalW >= 300) {
-                localStorage.setItem(SIDEBAR_WIDTH_KEY, String(finalW));
-            }
-            if (typeof mapObj !== "undefined" && mapObj) {
-                mapObj.invalidateSize();
-            }
-        };
-
-        window.addEventListener("mousemove", onMove);
-        window.addEventListener("mouseup", onUp);
-    });
-}
-
-async function boot() {
-    loadLocal();
-    initSidebarResizer();
-
-    document.documentElement.dataset.theme = localStorage.getItem("rg_theme") || "light";
-    document.getElementById("theme-btn").onclick = () => {
-        const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-        document.documentElement.dataset.theme = next;
-        localStorage.setItem("rg_theme", next);
-        graphRender();
-    };
-
-    document.querySelectorAll(".tab").forEach(t =>
-        t.onclick = () => switchTab(t.dataset.tab));
-
-    document.querySelectorAll(".side-tab").forEach(t =>
-        t.onclick = () => setSideTab(t.dataset.side));
-
-    document.querySelectorAll(".island-select").forEach(sel => {
-        sel.onchange = () => {
-            selectedIslandId = sel.value;
-            syncIslandSelects();
-            snapGraphToIsland(selectedIslandId);
-            snapMapToIsland(selectedIslandId);
-        };
-    });
-
-    document.getElementById("refresh-btn").onclick = async () => {
-        if (typeof routeHistoryCache !== "undefined") routeHistoryCache = {};
-        await loadAll().catch(() => { });
-        syncIslandSelects();
-        refreshStats();
-        graphRender();
-        mapRender(false);
-        renderSideCard();
-        renderFloodList();
-    };
-
-    graphInit();
-    mapInit();
-    initFloodControls();
-    initStreamTab();
-
-    await loadAll().catch(e => console.error("initial load failed", e));
-    syncIslandSelects();
-    refreshStats();
-    graphRender();
-    snapGraphToIsland("all");
-    mapRender(true);
-    renderSideCard();
-    renderFloodList();
-    connectStream();
-
-    setInterval(refreshStats, 30000);
-
-    document.getElementById("btn-toggle-drawer").onclick = () => {
-        const isClosed = document.getElementById("side-card").classList.contains("collapsed");
-        setDrawerOpen(isClosed);
-    };
-    document.getElementById("btn-close-drawer").onclick = () => setDrawerOpen(false);
-}
-
-async function refreshStats() {
-    const s = await api("/stats").catch(() => null);
-    if (!s) return;
-    document.getElementById("stats-line").innerHTML =
-        `${s.nodes_recent}/${s.node_count} active · ` +
-        `avg ${s.avg_rssi ?? "?"} dBm · max SF ${s.max_sf ?? "?"} · ` +
-        `${s.blacklist_active_edges} blocked · ` +
-        `<span class="dot ${streamUp ? "live" : ""}"></span>`;
-}
-
-function setDrawerOpen(open) {
-    const card = document.getElementById("side-card");
-    const btn = document.getElementById("btn-toggle-drawer");
-    if (!card || !btn) return;
-    card.classList.toggle("collapsed", !open);
-    btn.classList.toggle("active", open);
-    if (typeof mapObj !== "undefined" && mapObj) {
-        setTimeout(() => mapObj.invalidateSize(), 200);
-    }
-}
-
-boot();
+(async function boot() {
+  start();
+  await load();
+  paintStatus();
+  connect();
+  setInterval(() => load("nodes", "flood"), 60000);        // safety net if the stream is quiet or down
+})();
