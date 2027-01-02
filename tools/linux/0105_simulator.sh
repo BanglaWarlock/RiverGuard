@@ -3,23 +3,27 @@
 # Extra options pass through, for example:
 #   ./0105_simulator.sh --rate 20 --no-faults
 #   ./0105_simulator.sh --legacy-topic --duration 600
+# Use sudo only if this user cannot talk to Docker directly.
+DOCKER="docker"
+if ! docker info >/dev/null 2>&1; then DOCKER="sudo docker"; sudo -v || exit 1; fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CORE_DIR="$(cd "$SCRIPT_DIR/../core" && pwd)"
 
-if ! docker network inspect riverguard-docker-network >/dev/null 2>&1; then
+if ! $DOCKER network inspect riverguard-docker-network >/dev/null 2>&1; then
     echo "[simulate] ERROR: 'riverguard-docker-network' not found. Start the stack first."
     exit 1
 fi
 
-if ! docker ps --filter "name=^riverguard-eclipse$" --filter "status=running" --format "{{.Names}}" | grep -qx "riverguard-eclipse"; then
+if ! $DOCKER ps --filter "name=^riverguard-eclipse$" --filter "status=running" --format "{{.Names}}" | grep -qx "riverguard-eclipse"; then
     echo "[simulate] ERROR: 'riverguard-eclipse' is not running. Aborting."
     exit 1
 fi
 
 mkdir -p "$CORE_DIR/data"
-docker build -q -t riverguard-tools "$CORE_DIR" >/dev/null || { echo "[simulate] ERROR: Build failed."; exit 1; }
+$DOCKER build -q -t riverguard-tools "$CORE_DIR" >/dev/null || { echo "[simulate] ERROR: Build failed."; exit 1; }
 
-docker run --rm -it \
+$DOCKER run --rm -it \
     --network riverguard-docker-network \
     -e MQTT_BROKER=riverguard-eclipse \
     -e MQTT_PORT=1883 \

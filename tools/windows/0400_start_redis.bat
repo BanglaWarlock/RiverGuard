@@ -11,7 +11,7 @@ docker run -d --name riverguard-redis --restart unless-stopped ^
     --network riverguard-docker-network ^
     --label com.docker.compose.project=riverguard ^
     --label com.docker.compose.service=redis ^
-    -p 6379:6379 ^
+    -p 127.0.0.1:6379:6379 ^
     redis:alpine || (echo [redis] failed to create. & pause & exit /b 1)
 
 :ok

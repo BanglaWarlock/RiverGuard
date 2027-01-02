@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
 # RiverGuard - temporary web UI for watching Redis pub/sub activity.
-if ! docker ps --filter "name=redis" --filter "status=running" --format "{{.Names}}" | grep -q "redis"; then
+# Use sudo only if this user cannot talk to Docker directly.
+DOCKER="docker"
+if ! docker info >/dev/null 2>&1; then DOCKER="sudo docker"; sudo -v || exit 1; fi
+
+if ! $DOCKER ps --filter "name=redis" --filter "status=running" --format "{{.Names}}" | grep -q "redis"; then
     echo "[redis-ui] No Redis is running - start one first (./0400_start_redis.sh, or ./0001_start_compose.sh)."
     exit 1
 fi
 
-docker rm -f redis-insight >/dev/null 2>&1 || true
-trap 'docker rm -f redis-insight >/dev/null 2>&1 || true' EXIT
+$DOCKER rm -f redis-insight >/dev/null 2>&1 || true
+trap '$DOCKER rm -f redis-insight >/dev/null 2>&1 || true' EXIT
 
 echo "[redis-ui] Starting temporary Redis Insight container..."
-docker run -d --name redis-insight \
+$DOCKER run -d --name redis-insight \
     --network riverguard-docker-network \
     -p 5540:5540 \
     redis/redisinsight:latest >/dev/null || { echo "[redis-ui] Failed to start the container."; exit 1; }
@@ -26,7 +30,7 @@ done
 
 if [[ "$READY" -ne 1 ]]; then
     echo "[redis-ui] UI did not become ready - showing logs:"
-    docker logs redis-insight
+    $DOCKER logs redis-insight
     exit 1
 fi
 
@@ -42,6 +46,6 @@ echo ""
 read -r
 
 echo "[redis-ui] Cleaning up..."
-docker rm -f redis-insight >/dev/null 2>&1 || true
+$DOCKER rm -f redis-insight >/dev/null 2>&1 || true
 trap - EXIT
 echo "[redis-ui] Done - UI removed. Redis server still running."

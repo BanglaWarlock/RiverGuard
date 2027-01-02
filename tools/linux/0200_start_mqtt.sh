@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # RiverGuard - start the MQTT broker (Eclipse Mosquitto), standalone.
+# Use sudo only if this user cannot talk to Docker directly.
+DOCKER="docker"
+if ! docker info >/dev/null 2>&1; then DOCKER="sudo docker"; sudo -v || exit 1; fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MQTT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)/mqtt"
 
-docker network create riverguard-docker-network >/dev/null 2>&1 || true
+$DOCKER network create riverguard-docker-network >/dev/null 2>&1 || true
 
-if ! docker start riverguard-eclipse >/dev/null 2>&1; then
+if ! $DOCKER start riverguard-eclipse >/dev/null 2>&1; then
     echo "[mqtt] Creating the container..."
-    docker run -d --name riverguard-eclipse --restart unless-stopped \
+    $DOCKER run -d --name riverguard-eclipse --restart unless-stopped \
         --network riverguard-docker-network \
         --label com.docker.compose.project=riverguard \
         --label com.docker.compose.service=riverguard-eclipse \

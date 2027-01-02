@@ -65,7 +65,9 @@ main() {
         return 1
     fi
 
-    if ! docker build -q -t riverguard-tools "$SCRIPT_DIR/../core" >/dev/null; then
+    local DOCKER="docker"
+    docker info >/dev/null 2>&1 || DOCKER="sudo docker"
+    if ! $DOCKER build -q -t riverguard-tools "$SCRIPT_DIR/../core" >/dev/null; then
         echo "[update] WARNING: tools image build failed - the previous tools image is kept."
         return 1
     fi

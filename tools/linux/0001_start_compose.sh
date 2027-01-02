@@ -18,17 +18,24 @@ chmod +x "$SCRIPT_DIR"/*.sh 2>/dev/null || true
 
 cd "$REPO_ROOT" || exit 1
 
-# Docker must be installed and running. "systemctl start" returns once the service is ready.
+# Docker must be installed and running. Use sudo only if this user cannot talk to Docker directly.
+# "systemctl start" returns once the service is ready.
 command -v docker >/dev/null 2>&1 || { echo "[start] Docker is not installed."; exit 1; }
+DOCKER="docker"
 if ! docker info >/dev/null 2>&1; then
-    echo "[start] Docker is not answering - trying to start it (may ask for your password)..."
-    sudo systemctl start docker
-    docker info >/dev/null 2>&1 || { echo "[start] Cannot reach Docker (not running, or this user has no permission)."; exit 1; }
+    DOCKER="sudo docker"
+    echo "[start] Administrator (sudo) access is needed for Docker - you may be asked for your password."
+    sudo -v || exit 1
+    if ! $DOCKER info >/dev/null 2>&1; then
+        echo "[start] Docker is not running - starting it..."
+        sudo systemctl start docker
+        $DOCKER info >/dev/null 2>&1 || { echo "[start] Cannot reach Docker."; exit 1; }
+    fi
 fi
 
 bring_up_old() {
     bash "$SCRIPT_DIR/0002_stop_compose.sh"
-    if ! docker compose up -d --no-build; then
+    if ! $DOCKER compose up -d --no-build; then
         echo "[start] Could not start the previous build - probably no previous images exist."
         echo "[start] Nothing is running. Fix the build error, then run this script again."
         exit 1
@@ -40,12 +47,12 @@ bring_up_old() {
 [[ "${1:-}" == "old" ]] && bring_up_old
 
 echo "[start] Building images - the running stack is not touched yet..."
-if ! docker compose build; then
+if ! $DOCKER compose build; then
     echo
     echo "[start] BUILD FAILED - see the error above."
     echo "[start] Usual causes: no internet while a package or base image changed, or a"
     echo "[start] problem in the latest code or requirements."
-    if docker ps --filter "name=^riverguard-api$" --filter "status=running" --format "{{.Names}}" | grep -qx "riverguard-api"; then
+    if $DOCKER ps --filter "name=^riverguard-api$" --filter "status=running" --format "{{.Names}}" | grep -qx "riverguard-api"; then
         echo "[start] The running stack was NOT touched and keeps using the previous build."
         exit 1
     fi
@@ -62,7 +69,7 @@ if ! docker compose build; then
 fi
 
 bash "$SCRIPT_DIR/0002_stop_compose.sh"
-if ! docker compose up -d; then
+if ! $DOCKER compose up -d; then
     echo "[start] docker compose up failed - see above."
     exit 1
 fi

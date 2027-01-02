@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # RiverGuard - MQTT broker container status.
-docker ps -a --filter "name=^riverguard-eclipse$" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+# Use sudo only if this user cannot talk to Docker directly.
+DOCKER="docker"
+if ! docker info >/dev/null 2>&1; then DOCKER="sudo docker"; sudo -v || exit 1; fi
+
+$DOCKER ps -a --filter "name=^riverguard-eclipse$" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
 echo ""
-docker network ls --filter "name=^riverguard-docker-network$" --format "network: {{.Name}}"
+$DOCKER network ls --filter "name=^riverguard-docker-network$" --format "network: {{.Name}}"
 echo ""
 echo "Not listed = not created. 'Exited' = created but stopped."

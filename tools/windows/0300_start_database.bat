@@ -12,7 +12,7 @@ docker run -d --name riverguard-mongo --restart unless-stopped ^
     --network riverguard-docker-network ^
     --label com.docker.compose.project=riverguard ^
     --label com.docker.compose.service=mongo ^
-    -p 27017:27017 ^
+    -p 127.0.0.1:27017:27017 ^
     -v "%MONGO_DIR%\data:/data/db" ^
     mongo:7.0 || (echo [mongo] failed to create. & pause & exit /b 1)
 
