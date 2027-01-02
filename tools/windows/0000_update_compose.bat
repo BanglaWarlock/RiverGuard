@@ -8,15 +8,22 @@ set "CORE_DIR=%~dp0..\core"
 
 cd /d "%REPO_ROOT%"
 
-:: Check internet connection
-curl -s -o nul --max-time 10 -I "%UPDATE_URL%" || (
-    echo [update] no internet connection - stack left running, nothing changed.
+:: A git clone is updated with git; unzipping over it would destroy uncommitted work.
+if exist ".git" (
+    echo [update] this folder is a git clone - use "git pull" instead. Nothing changed.
+    pause
+    exit /b 1
+)
+
+:: Check the download can be reached
+curl -fsL -o nul --max-time 10 -I "%UPDATE_URL%" || (
+    echo [update] cannot reach the download - check the internet connection. Nothing changed.
     pause
     exit /b 1
 )
 
 :: Download the zip
-curl -L -o update.zip "%UPDATE_URL%" || (
+curl -fL -o update.zip "%UPDATE_URL%" || (
     echo [update] download failed - stack left running, nothing changed.
     del update.zip 2>nul
     pause
@@ -24,6 +31,7 @@ curl -L -o update.zip "%UPDATE_URL%" || (
 )
 
 :: Extract the files
+rmdir /s /q "RiverGuard-main" 2>nul
 tar -xf update.zip || (
     echo [update] extraction failed - download was corrupt or interrupted.
     echo [update] stack left running, nothing changed.
@@ -47,6 +55,22 @@ tar -xf update.zip || (
     del update.zip 2>nul
     rmdir /s /q "RiverGuard-main" 2>nul
 
+    REM The stack cannot start without these three files. They are never part of the download.
+    set "MISSING="
+    for %%s in (parser api reporter) do (
+        if not exist "%REPO_ROOT%\%%s\.env.docker" (
+            set "MISSING=1"
+            echo [update] missing: %%s\.env.docker
+        )
+    )
+    if defined MISSING (
+        echo [update] Files are updated, but the stack was NOT started.
+        echo [update] In each folder above, copy .env.example to .env.docker and set the Docker values,
+        echo [update] then run 0001_start_compose.bat
+        pause
+        exit /b 1
+    )
+
     REM Rebuild first and swap the stack only if the build worked - see 0001_start_compose.bat.
     call "%SCRIPTS%0001_start_compose.bat"
     if errorlevel 1 (
@@ -54,21 +78,12 @@ tar -xf update.zip || (
         exit /b 1
     )
 
-    set "WARN="
     docker build -q -t riverguard-tools "%CORE_DIR%" >nul
     if errorlevel 1 (
-        set "WARN=1"
         echo [update] WARNING: tools image build failed - the previous tools image is kept.
-    )
-    docker build -q -t riverguard-reporter "%REPO_ROOT%\reporter" >nul
-    if errorlevel 1 (
-        set "WARN=1"
-        echo [update] WARNING: reporter image build failed - the previous reporter image is kept.
-    )
-    if defined WARN (
         pause
         exit /b 1
     )
-    echo [update] repository, compose stack, tools, and reporter updated.
+    echo [update] repository, compose stack and tools updated.
     exit /b 0
 )

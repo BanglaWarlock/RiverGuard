@@ -18,6 +18,14 @@ chmod +x "$SCRIPT_DIR"/*.sh 2>/dev/null || true
 
 cd "$REPO_ROOT" || exit 1
 
+# Docker must be installed and running. "systemctl start" returns once the service is ready.
+command -v docker >/dev/null 2>&1 || { echo "[start] Docker is not installed."; exit 1; }
+if ! docker info >/dev/null 2>&1; then
+    echo "[start] Docker is not answering - trying to start it (may ask for your password)..."
+    sudo systemctl start docker
+    docker info >/dev/null 2>&1 || { echo "[start] Cannot reach Docker (not running, or this user has no permission)."; exit 1; }
+fi
+
 bring_up_old() {
     bash "$SCRIPT_DIR/0002_stop_compose.sh"
     if ! docker compose up -d --no-build; then

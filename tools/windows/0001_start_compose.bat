@@ -12,6 +12,24 @@
 
 cd /d "%~dp0..\.."
 
+:: Docker must be installed and running. Docker Desktop takes a while to boot, so wait for it.
+where docker >nul 2>&1 || (
+    echo [start] Docker is not installed.
+    pause
+    exit /b 1
+)
+docker info >nul 2>&1 && goto docker_ready
+echo [start] Starting Docker Desktop, this can take a few minutes...
+start "" "%ProgramFiles%\Docker\Docker\Docker Desktop.exe"
+for /l %%i in (1,1,36) do (
+    timeout /t 5 /nobreak >nul
+    docker info >nul 2>&1 && goto docker_ready
+)
+echo [start] Docker did not start. Open Docker Desktop, wait until it is running, then run this again.
+pause
+exit /b 1
+
+:docker_ready
 if /i "%~1"=="old" goto bringup_old
 
 echo [start] Building images - the running stack is not touched yet...
