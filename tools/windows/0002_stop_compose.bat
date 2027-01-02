@@ -9,6 +9,7 @@ docker rm -f ^
     riverguard-api ^
     riverguard-parser ^
     riverguard-redis ^
+    riverguard-reporter ^
     riverguard-eclipse ^
     riverguard-mongo >nul 2>&1
 

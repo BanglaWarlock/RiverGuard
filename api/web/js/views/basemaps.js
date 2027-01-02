@@ -113,26 +113,38 @@ async function showVector(map, style, my) {
   if (!meta || my !== token) return false;
   try { await loadLib(); } catch { return false; }
   if (my !== token) return false;
-  // The file may be built from layers (world overview, then more detail inside smaller areas; see meta.layers).
-  // One drawing layer per file layer: layer i is native up to its own top zoom, appears from the zoom after the
-  // previous layer's top, and is limited to its own area. Above its top zoom it is stretched, so a place with no
-  // finer data (say, another country) shows a blurry map instead of a grey void. Each layer is opaque inside its
-  // area, so a finer layer fully covers the coarser one under it (no doubled labels).
-  const parsed = (meta.layers || []).map(text => {
-    const [box, zoom] = text.split(":");
-    const [w, south, e, north] = box.split(",").map(Number);
-    return { bounds: [[south, w], [north, e]], max: +zoom };
-  }).sort((x, y) => x.max - y.max);
-  if (!parsed.length) parsed.push({ max: meta.maxzoom || 15 });
+  // The map is a set of files (see meta.files): the world overview (zoom 0-8) and one file per detailed area.
+  // One drawing layer per file. The overview is drawn everywhere and stretched above its top zoom; an area file
+  // appears from its own first zoom, only inside its rectangle, and is native up to its own top zoom (stretched
+  // above that). Finer layers are drawn on top and are opaque, so they fully cover the coarser one (no doubled
+  // labels). An older single-file map (meta.layers, or neither) is still understood.
+  const sig = encodeURIComponent(sigOf(meta));        // a replaced file gets a new address, so no old cached pieces are mixed in
+  let parts;
+  if (Array.isArray(meta.files) && meta.files.length) {
+    parts = meta.files.map(f => {
+      const [w, south, e, north] = f.box;
+      const isBase = f.minzoom === 0;
+      return { url: `${new URL(`maps/${f.file}`, document.baseURI).href}?v=${sig}`, max: f.maxzoom, min: f.minzoom, bounds: isBase ? undefined : [[south, w], [north, e]] };
+    });
+  } else {
+    parts = (meta.layers || []).map((text, i, all) => {
+      const [box, zoom] = text.split(":");
+      const [w, south, e, north] = box.split(",").map(Number);
+      return { url: `${MAP_URL}?v=${sig}`, max: +zoom, min: 0, bounds: [[south, w], [north, e]], legacy: true };
+    }).sort((x, y) => x.max - y.max);
+    parts.forEach((part, i) => { part.min = i ? parts[i - 1].max + 1 : 0; if (!i) part.bounds = undefined; });
+    if (!parts.length) parts.push({ url: `${MAP_URL}?v=${sig}`, max: meta.maxzoom || 15, min: 0 });
+  }
+  parts.sort((x, y) => x.max - y.max || x.min - y.min);
   const attribution = `© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · <a href="https://protomaps.com">Protomaps</a> · map data ${mapDate(meta)}`;
-  const drawn = parsed.map((part, i) => window.protomapsL.leafletLayer({
-    url: `${MAP_URL}?v=${encodeURIComponent(sigOf(meta))}`,   // a replaced file gets a new address, so no old cached pieces are mixed in
+  const drawn = parts.map((part, i) => window.protomapsL.leafletLayer({
+    url: part.url,
     flavor: flavorFor(style),
     lang: "en",
     maxZoom: 19,
-    maxNativeZoom: part.max,
-    minZoom: i ? parsed[i - 1].max + 1 : 0,
-    bounds: i ? part.bounds : undefined,
+    maxNativeZoom: part.max + 1,                 // protomaps-leaflet draws 512 px tiles: view zoom N shows data zoom N-1
+    minZoom: part.min ? part.min + 1 : 0,
+    bounds: part.bounds,
     zIndex: i + 1,
     attribution: i === 0 ? attribution : "",
   }));
@@ -171,7 +183,7 @@ export async function applyBasemap(map, key) {
     if (my !== token) return null;
   }
   basemapNote = key.startsWith("vec-") && !(await mapInfo())
-    ? "No offline map file installed (api/web/maps/riverguard.pmtiles); showing the offline grid. It is picked up automatically once the file appears."
+    ? "The server has no offline map (maps/meta.json was not found). Run the map download script and make sure the api container mounts api/web/maps. Showing the offline grid; the map is picked up automatically once it appears."
     : "Neither the online map nor the offline map is available; showing the offline grid.";
   return "grid";
 }

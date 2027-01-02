@@ -9,7 +9,7 @@ import { BASEMAPS, DEFAULT_KEY, applyBasemap, basemapNote, mapChanged } from "./
 import { traceHasEdge, packetAt, clearTrace } from "../core/trace.js";
 
 const L = window.L;
-let map, root, nodeLayer, haloLayer, linkLayer, traceLayer, mapEl, noteEl, packet = null, packetAnim = null, traceStart = 0, mapNoteEl = null;
+let map, root, nodeLayer, haloLayer, linkLayer, traceLayer, mapEl, noteEl, packet = null, packetAnim = null, traceStart = 0, mapNoteEl = null, mapNoteText = null, mapNoteIcon = null;
 const markers = {};
 let fitted = false;
 let showLinks = true, showHalos = true, basemapKey = BASEMAPS.some(b => b.key === localStorage.getItem("rg_basemap")) ? localStorage.getItem("rg_basemap") : DEFAULT_KEY;
@@ -129,8 +129,10 @@ async function showBasemap() {
   const shown = await applyBasemap(map, basemapKey);
   if (shown === null) return;
   mapEl.dataset.basemapShown = shown;
-  mapNoteEl.textContent = basemapNote;
+  mapNoteText.textContent = basemapNote;
   mapNoteEl.hidden = !basemapNote;
+  mapNoteEl.classList.toggle("warn", shown === "grid");                 // grid = nothing real could be shown
+  mapNoteIcon.textContent = shown === "grid" ? "\u26A0" : "i";
 }
 
 export default {
@@ -138,7 +140,10 @@ export default {
     root = el;
     mapEl = h("div", { class: "map" });
     noteEl = h("div", { class: "map-note", hidden: true });
-    mapNoteEl = h("div", { class: "map-note map-note-basemap", hidden: true });
+    // A small round badge under the zoom buttons; the sentence shows on hover, keyboard focus or tap.
+    mapNoteIcon = h("span", { class: "map-badge-icon" }, "i");
+    mapNoteText = h("div", { class: "map-badge-text", role: "tooltip" });
+    mapNoteEl = h("div", { class: "map-badge", hidden: true, tabindex: "0", "aria-label": "About the map on screen" }, mapNoteIcon, mapNoteText);
     const sel = h("select", { onchange: e => { basemapKey = e.target.value; localStorage.setItem("rg_basemap", basemapKey); showBasemap(); } },
       BASEMAPS.map(b => h("option", { value: b.key, selected: b.key === basemapKey }, b.label)));
     root.append(mapEl, noteEl, mapNoteEl, h("div", { class: "toolbar" },

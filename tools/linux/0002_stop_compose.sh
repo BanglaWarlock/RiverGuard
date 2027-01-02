@@ -11,6 +11,7 @@ docker rm -f \
     riverguard-api \
     riverguard-parser \
     riverguard-redis \
+    riverguard-reporter \
     riverguard-eclipse \
     riverguard-mongo >/dev/null 2>&1 || true
 

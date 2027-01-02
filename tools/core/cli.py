@@ -6,6 +6,7 @@ RiverGuard tools.
   preview                self-contained HTML report of the seeded week (no database needed)
   simulate               cold-start every node and publish live MQTT messages
   clear-db --mode seeded | all
+  update-map             download / refresh the offline map (needs internet; asks before downloading; --help)
 """
 import argparse
 import datetime
@@ -15,6 +16,10 @@ import settings
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "update-map":      # needs no database, so it is handled before the other commands
+        import map_updater
+        return map_updater.main(argv[1:])
     ap = argparse.ArgumentParser(prog="riverguard-tools", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)

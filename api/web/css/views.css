@@ -171,4 +171,10 @@ tr.picked { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--acce
 .island-bulk { display: flex; gap: 6px; }
 .drawer-sec .range-picker { margin-left: auto; font-size: 12px; }
 .drawer-sec .custom-range { display: flex; flex-direction: column; gap: 3px; }
-.map-note-basemap { bottom: auto; top: 14px; }
+.map-badge { position: absolute; left: 10px; top: 86px; z-index: 500; }
+.map-badge-icon { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--panel); border: 1px solid var(--border); box-shadow: var(--shadow); font: italic 700 15px/1 Georgia, serif; color: var(--accent, #2563eb); cursor: help; }
+.map-badge.warn .map-badge-icon { font: 700 15px/1 system-ui, sans-serif; color: #d97706; border-color: #d97706; }
+.map-badge-text { display: none; position: absolute; left: 38px; top: 0; width: 280px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; box-shadow: var(--shadow); font-size: 13px; line-height: 1.4; }
+.map-badge:hover .map-badge-text, .map-badge:focus .map-badge-text, .map-badge:focus-within .map-badge-text { display: block; }
+.map-badge:focus { outline: none; }
+.map-badge:focus-visible .map-badge-icon { outline: 2px solid var(--accent, #2563eb); outline-offset: 2px; }

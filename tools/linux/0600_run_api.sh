@@ -19,13 +19,14 @@ fi
 docker build -t riverguard-api "$API_DIR" || { echo "[api] build failed."; exit 1; }
 docker rm -f riverguard-api >/dev/null 2>&1 || true
 
-mkdir -p "$API_DIR/logs"
+mkdir -p "$API_DIR/logs" "$API_DIR/web/maps"
 docker run -d --name riverguard-api --restart unless-stopped --network riverguard-docker-network \
     --label com.docker.compose.project=riverguard \
     --label com.docker.compose.service=api \
     --env-file "$API_DIR/.env.docker" \
     -p 8000:8000 \
     -v "$API_DIR/logs:/app/logs" \
+    -v "$API_DIR/web/maps:/app/web/maps:ro" \
     riverguard-api || { echo "[api] run failed."; exit 1; }
 
 echo "[api] running. http://localhost:8000 (Logs: ./0601_logs_api.sh)"
